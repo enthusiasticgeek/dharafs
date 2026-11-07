@@ -14,6 +14,19 @@ fn main() -> i64 {
   let init_status: i64 = dharafs_init();
   assert init_status == 0;
 
+  // Hardening round: dharafs_init() no longer scans inline (see its
+  // own header comment) -- a fresh device with no checkpoint arms the
+  // background Tier 3 scan instead. This simple, single-threaded test
+  // has no scheduler to drive it periodically, so it just drives the
+  // scan to completion in a tight loop right here, reproducing the
+  // OLD always-blocking-but-complete behavior exactly (zero regression
+  // for a consumer like this one -- see src/recovery.vani's own
+  // header comment).
+  let recovery_scratch: mut ref i64 = dharafs_alloc_bytes(512);
+  while dharafs_recovery_active_get() == (1 as u32) {
+    let _ = dharafs_recovery_scan_continue(recovery_scratch, dharafs_recovery_scan_budget_us());
+  }
+
   let append_status: i64 = dharafs_append("hello.txt", "hello, dharafs");
   assert append_status == 0;
 

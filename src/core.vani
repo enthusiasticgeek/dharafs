@@ -445,123 +445,120 @@ fn dharafs_dirindex_upsert_raw(path_buf: mut ref i64, path_len: i64, block: i64)
   return dharafs_dirindex_upsert(path_buf, 0, path_len, block);
 }
 
+// Hardening round: three-tier boot recovery, replacing the plain
+// always-exhaustive linear scan this function used before (that
+// behavior is still reachable -- see src/recovery.vani's own header
+// comment -- just no longer unconditional). Ported from DhruvaOS's
+// own kernel_main.vani.
 fn dharafs_init() -> i64 {
   let _ = dharafs_dirindex_reset();
   let _ = dharafs_snapshot_reset();
-  let buf: mut ref i64 = dharafs_alloc_bytes(512);
-  let blk: i64 = 1;
-  let max_blk: i64 = 2048; // 1MB log region for this v1 -- keeps a
-                            // fresh/large device's recovery scan
-                            // bounded rather than reading the whole
-                            // disk looking for the first free block.
-  let highest_seq: u32 = 0 as u32;
-  while blk < max_blk {
-    let rd_status: i64 = dharafs_block_read(blk, buf);
-    if rd_status != 0 {
-      break;
+  // Load persisted bad-block/suspect state before anything else
+  // touches the device -- see src/badblock.vani and src/suspect.vani's
+  // own header comments.
+  let _ = dharafs_badblock_bitmap_load();
+  let _ = dharafs_suspect_table_load();
+  // A valid checkpoint means a prior compaction/recovery pass already
+  // PROVED nothing live exists before its own log_start -- safe to
+  // start scanning there directly instead of always rescanning from
+  // block 1. No checkpoint, or a CRC-invalid one (fresh device, torn
+  // write): fall back to the original behavior, scan from block 1,
+  // trust nothing persisted.
+  let checkpoint: DharaFsCheckpoint = dharafs_checkpoint_lookup();
+  // Look up the write-cursor ONCE here (regardless of which tier ends
+  // up handling this boot) and seed the RAM-cached generation/slot
+  // dharafs_write_cursor_persist_fast's own hot path relies on --
+  // without this, the FIRST real append after boot would restart
+  // generation numbering from 0, which could make a genuinely newer
+  // persisted cursor copy look OLDER than a stale one still on disk.
+  let write_cursor: DharaFsWriteCursor = dharafs_write_cursor_lookup();
+  if write_cursor.valid == 1 {
+    let _ = dharafs_write_cursor_last_generation_set(write_cursor.generation);
+    let _ = dharafs_write_cursor_last_slot_set(write_cursor.chosen_slot as u32);
+  }
+  // Tier 1: a checkpoint written by a clean shutdown can be trusted
+  // COMPLETELY, not just as a lower bound to rescan from -- matches
+  // ext4's needs_recovery flag and NTFS's dirty bit. Requires the
+  // persisted dirindex snapshot to ALSO load successfully (and match
+  // this exact checkpoint generation), and requires write_cursor's
+  // own generation to STILL exactly match checkpoint.cursor_generation
+  // -- see DharaFsCheckpoint's own cursor_generation field comment
+  // (src/checkpoint.vani) for the real bug this closes: a
+  // clean_shutdown=1 checkpoint only proves nothing was written AT
+  // THAT MOMENT, not that nothing was written in the normal session
+  // afterward before a later crash.
+  if (checkpoint.valid == 1) && (checkpoint.clean_shutdown == 1) && (write_cursor.valid == 1) && (checkpoint.cursor_generation == write_cursor.generation) {
+    let snapshot_loaded: i64 = dharafs_dirindex_snapshot_load(checkpoint.generation);
+    if snapshot_loaded == 1 {
+      let _ = dharafs_state_set(checkpoint.log_end, checkpoint.next_seq);
+      let _ = dharafs_state_set_log_start(checkpoint.log_start);
+      let _ = dharafs_log_puts("DharaFS: checkpoint CLEAN -- scan skipped entirely (Tier 1 fast path)\n");
+      return 0;
     }
-    let stored_checksum: u32 = buf_read_u32(buf, 0 as u32);
-    let computed_checksum: u32 = buf_checksum(buf, 4 as u32, 508 as u32);
-    let this_seq: u32 = buf_read_u32(buf, 4 as u32);
-    // A checksum match ALONE isn't enough: buf_checksum's rotate-mix
-    // of an all-zero region is itself exactly 0, matching the
-    // all-zero stored-checksum field a genuinely unwritten (fresh
-    // device, never appended to) block already has -- so an empty
-    // block would otherwise look like a perfectly valid, trivially
-    // empty record, and recovery would silently scan straight past
-    // every real free block instead of stopping at the first one.
-    // Every genuine record's sequence number is >= 1 (dharafs_append never
-    // hands out 0), so requiring seq_num != 0 too is what actually
-    // distinguishes "real record" from "blank space that happens to
-    // checksum-match its own all-zero checksum field." Found by the
-    // append cursor landing at block 2040 on a device where nothing
-    // had ever been written below that -- exactly where an unrelated
-    // test (task #3's SD round-trip sweep) happens to write raw,
-    // non-record data, which is what finally failed the checksum
-    // check and looked like where the log "ended."
-    if (stored_checksum != computed_checksum) || (this_seq == (0 as u32)) {
-      break;
-    }
-
-    let this_path_len: u32 = buf_read_u32(buf, 8 as u32);
-    if this_path_len == dharafs_tx_begin_sentinel() {
-      // Round 52: a transaction marker -- see dharafs_tx_begin_raw's
-      // own comment for why "are the next block_count blocks all
-      // present and checksum-valid" is a complete completion proof.
-      // buf's own contents (this_seq, block_count) are already
-      // captured into locals below before this loop starts reusing
-      // buf for each follow-up block's own read.
-      let block_count: i64 = buf_read_u32(buf, 44 as u32) as i64;
-      let tx_ok: i64 = 1;
-      let j: i64 = 1;
-      while j <= block_count {
-        let check_blk: i64 = blk + j;
-        if check_blk >= max_blk {
-          tx_ok = 0;
-        } else {
-          let rd2: i64 = dharafs_block_read(check_blk, buf);
-          if rd2 != 0 {
-            tx_ok = 0;
-          } else {
-            let sc2: u32 = buf_read_u32(buf, 0 as u32);
-            let cc2: u32 = buf_checksum(buf, 4 as u32, 508 as u32);
-            let seq2: u32 = buf_read_u32(buf, 4 as u32);
-            if (sc2 != cc2) || (seq2 == (0 as u32)) {
-              tx_ok = 0;
-            }
-          }
-        }
-        j = j + 1;
+    // Snapshot load failed (torn/missing write) -- fall through to
+    // Tier 2 exactly as if clean_shutdown had been 0. Never trust
+    // log_end/next_seq without the matching dirindex.
+  }
+  // Tier 2: an unclean exit (Tier 1 didn't apply, or its own snapshot
+  // didn't load) with a valid checkpoint AND a valid write-cursor can
+  // still skip the full exhaustive scan: checkpoint.log_start is
+  // already safe to trust as a lower bound regardless of
+  // clean_shutdown (proven by a prior compaction/recovery pass, not
+  // by how THIS session ended), and the write-cursor's own hint plus
+  // a short bounded forward-scan establishes the true next_block/
+  // next_seq without walking the whole log. dirindex stays empty here
+  // (no snapshot to trust) and populates lazily via the existing
+  // on-demand fallback.
+  if checkpoint.valid == 1 {
+    if write_cursor.valid == 1 {
+      let scan_result: DharaFsForwardScanResult = dharafs_write_cursor_forward_scan(write_cursor.next_block, write_cursor.next_seq, dharafs_log_max_blk());
+      if scan_result.ok == 1 {
+        let _ = dharafs_state_set(scan_result.next_block, scan_result.next_seq);
+        let _ = dharafs_state_set_log_start(checkpoint.log_start);
+        let _ = dharafs_log_puts("DharaFS: checkpoint TRUSTED (Tier 2 cursor fast path) -- exhaustive scan skipped\n");
+        return 0;
       }
-      if tx_ok == 1 {
-        // Every block's seq is assigned sequentially (dharafs_state_
-        // set always advances by exactly the number of blocks just
-        // written), so the group's own highest seq is this_seq +
-        // block_count without needing to re-read each one.
-        highest_seq = this_seq + (block_count as u32);
-        // Index every block this confirmed-complete transaction
-        // covers -- these are real file records too (e.g. dharafs_
-        // rename's own append+tombstone pair), just as eligible for
-        // the fast lookup path as any standalone record. Re-read
-        // rather than reuse buf from the verification loop above,
-        // since that loop only left the LAST checked block's bytes
-        // in buf, not every one of them.
-        let jj: i64 = 1;
-        while jj <= block_count {
-          let idx_blk: i64 = blk + jj;
-          let rd3: i64 = dharafs_block_read(idx_blk, buf);
-          if rd3 == 0 {
-            let plen3: u32 = buf_read_u32(buf, 8 as u32);
-            let _ = dharafs_dirindex_upsert(buf, 12, plen3 as i64, idx_blk);
-          }
-          jj = jj + 1;
-        }
-        blk = blk + 1 + block_count;
-      } else {
-        // Incomplete -- stop scanning HERE, before even counting the
-        // tx_begin record itself. Nothing after this point in the log
-        // can be trusted (a crash stops everything; no further real
-        // append could have happened after an incomplete transaction
-        // within this same boot), so this is also just where the scan
-        // would need to stop anyway, not an extra restriction.
-        break;
-      }
-    } else {
-      if this_seq > highest_seq {
-        highest_seq = this_seq;
-      }
-      let _ = dharafs_dirindex_upsert(buf, 12, this_path_len as i64, blk);
-      blk = blk + 1;
+      // Forward scan hit something unexpected or exceeded its bound --
+      // fall through to the full scan below rather than trust a
+      // half-verified hint.
     }
   }
-  let _ = dharafs_state_set(blk as u32, highest_seq + (1 as u32));
-  // log_start always resets to 1 on boot -- it's an in-RAM-only
-  // optimization task #5's compaction earns back within a session
-  // (fewer blocks to scan), not something persisted across reboots.
-  // Recovery has no other safe starting point to trust anyway: with
-  // nothing on the card recording where a prior compaction left off,
-  // block 1 is the only assumption that can't be wrong.
-  let _ = dharafs_state_set_log_start(1 as u32);
+  // Tier 3: neither fast path applied. A safety-critical boot path
+  // must not block on a background-shaped concern -- not even for a
+  // bounded time budget (DhruvaOS's own real-hardware finding: a
+  // severely degraded card took 10+ minutes for an unbounded
+  // exhaustive scan, and ANY exhaustive scan can be made arbitrarily
+  // slow by a bad enough device). This function therefore does NOT
+  // scan inline at all anymore -- it arms the background scan state
+  // (src/recovery.vani's own dharafs_recovery_scan_continue) and
+  // returns almost instantly. See src/recovery.vani's own header
+  // comment for how a consumer drives this to completion.
+  //
+  // next_block/next_seq go to dharafs_log_max_blk() -- a conservative
+  // placeholder, never a real block/seq any genuine record could
+  // collide with (this package's own append-forward design keeps
+  // next_block/next_seq numerically equal at every real append) --
+  // until the background scan proves the real tail and shrinks this
+  // back down.
+  let blk: i64 = if checkpoint.valid == 1 { checkpoint.log_start as i64 } else { 1 };
+  let scan_start_blk: u32 = blk as u32;
+  let scan_max_blk: u32 = dharafs_log_max_blk() as u32;
+  let _ = dharafs_state_set(scan_max_blk, scan_max_blk);
+  let _ = dharafs_state_set_log_start(scan_start_blk);
+  let _ = dharafs_recovery_scan_cursor_set(scan_start_blk);
+  let _ = dharafs_recovery_next_free_blk_found_set(scan_start_blk);
+  let _ = dharafs_recovery_highest_seq_found_set(0 as u32);
+  let _ = dharafs_recovery_active_set(1 as u32);
+  // What this degraded state actually permits, answered plainly: a
+  // "not found" read during this window is NOT merely slow --
+  // dirindex starts genuinely empty and only grows as the background
+  // scan reaches each record, so it is a WRONG answer for anything
+  // not yet reached, not an honest "still working on it."
+  let _ = dharafs_log_puts("DharaFS: recovery running in the background, not complete yet.\n");
+  let _ = dharafs_log_puts("  CAN: read any path the background scan has already reached (grows over time).\n");
+  let _ = dharafs_log_puts("  CANNOT until recovery completes: write/delete/rename ANYTHING (refused with a\n");
+  let _ = dharafs_log_puts("  clear error, never silently skipped); trust a \"not found\" read of a path that\n");
+  let _ = dharafs_log_puts("  may simply not have been reached by the scan yet.\n");
   return 0;
 }
 
@@ -616,7 +613,19 @@ fn dharafs_append_raw(path_buf: mut ref i64, path_len: i64, data_buf: mut ref i6
       return 1;
     }
 
+    // Hardening round: a successful write of this block is real
+    // evidence it's NOT bad -- clear any stale classification from an
+    // earlier full scan simply finding it blank at the time (see
+    // src/badblock.vani's own header comment).
+    let _ = dharafs_badblock_clear(next_block as i64);
+
     let _ = dharafs_state_set(next_block + (1 as u32), next_seq + (1 as u32));
+    // Persist the write-cursor hint (src/checkpoint.vani) so an
+    // unclean exit's own Tier 2 recovery can find the true tail via a
+    // short forward scan instead of the full background scan. Reuses
+    // `buf` -- the just-completed real write no longer needs its
+    // content.
+    let _ = dharafs_write_cursor_persist_fast(buf, next_block + (1 as u32), next_seq + (1 as u32));
     let _ = dharafs_dirindex_upsert_raw(path_buf, path_len, next_block as i64);
     return 0;
   }
@@ -688,10 +697,18 @@ fn dharafs_append_raw(path_buf: mut ref i64, path_len: i64, data_buf: mut ref i6
       // single-block path above.
       return 1;
     }
+    // Hardening round: same reasoning as the single-block path above
+    // -- this continuation block just received real, verified data.
+    let _ = dharafs_badblock_clear(this_block as i64);
     chunk_idx = chunk_idx - 1;
   }
 
   let _ = dharafs_state_set(base_block + (num_chunks as u32), base_seq + (num_chunks as u32));
+  // dharafs_sd_scratch_get() is a pure pointer getter (no allocation)
+  // -- safe to call again here even though the loop above's own
+  // `buf` binding is out of scope, it's the exact same persistent
+  // buffer either way.
+  let _ = dharafs_write_cursor_persist_fast(dharafs_sd_scratch_get(), base_block + (num_chunks as u32), base_seq + (num_chunks as u32));
   let _ = dharafs_dirindex_upsert_raw(path_buf, path_len, base_block as i64);
   return 0;
 }
@@ -816,6 +833,14 @@ fn dharafs_attr_check_write(path_buf: mut ref i64, path_len: i64, data_buf: mut 
 }
 
 fn dharafs_write_raw_checked(path_buf: mut ref i64, path_len: i64, data_buf: mut ref i64, data_len: i64, req_uid: u32, req_gid: u32) -> i64 {
+  // Hardening round: refuse outright while the background Tier 3
+  // recovery scan (src/recovery.vani) hasn't finished -- see
+  // dharafs_init's own CAN/CANNOT comment for why. -3 is unused by
+  // every other status this function (and its siblings below) can
+  // already return (-1 not found, -2 permission, -4 mode blocks it).
+  if dharafs_recovery_active_get() == (1 as u32) {
+    return 0 - 3;
+  }
   let meta_buf: mut ref i64 = dharafs_stat_scratch_get();
   let stat_status: i64 = dharafs_stat_raw(path_buf, path_len, meta_buf);
   let owner_uid: u32 = if stat_status == 0 { buf_read_u32(meta_buf, 0 as u32) } else { req_uid };
@@ -835,6 +860,10 @@ fn dharafs_write_raw_checked(path_buf: mut ref i64, path_len: i64, data_buf: mut
 }
 
 fn dharafs_delete_raw_checked(path_buf: mut ref i64, path_len: i64, req_uid: u32, req_gid: u32) -> i64 {
+  // See dharafs_write_raw_checked's own matching comment.
+  if dharafs_recovery_active_get() == (1 as u32) {
+    return 0 - 3;
+  }
   let meta_buf: mut ref i64 = dharafs_stat_scratch_get();
   let stat_status: i64 = dharafs_stat_raw(path_buf, path_len, meta_buf);
   if stat_status != 0 {
@@ -858,6 +887,10 @@ fn dharafs_delete_raw_checked(path_buf: mut ref i64, path_len: i64, req_uid: u32
 }
 
 fn dharafs_rename_raw_checked(old_path_buf: mut ref i64, old_path_len: i64, new_path_buf: mut ref i64, new_path_len: i64, req_uid: u32, req_gid: u32) -> i64 {
+  // See dharafs_write_raw_checked's own matching comment.
+  if dharafs_recovery_active_get() == (1 as u32) {
+    return 0 - 3;
+  }
   let meta_buf: mut ref i64 = dharafs_stat_scratch_get();
   let stat_status: i64 = dharafs_stat_raw(old_path_buf, old_path_len, meta_buf);
   if stat_status != 0 {
@@ -940,6 +973,11 @@ fn dharafs_chown(path: Str, uid: u32, gid: u32) -> i64 {
 }
 
 fn dharafs_chmod_checked(path_buf: mut ref i64, path_len: i64, new_mode: u32, req_uid: u32, _req_gid: u32) -> i64 {
+  // See dharafs_write_raw_checked's own matching comment -- chmod is
+  // implemented as a re-append (below), so it's write-shaped too.
+  if dharafs_recovery_active_get() == (1 as u32) {
+    return 0 - 3;
+  }
   let meta_buf: mut ref i64 = dharafs_stat_scratch_get();
   let stat_status: i64 = dharafs_stat_raw(path_buf, path_len, meta_buf);
   if stat_status != 0 {
@@ -959,6 +997,10 @@ fn dharafs_chmod_checked(path_buf: mut ref i64, path_len: i64, new_mode: u32, re
 }
 
 fn dharafs_chown_checked(path_buf: mut ref i64, path_len: i64, new_uid: u32, new_gid: u32, req_uid: u32, _req_gid: u32) -> i64 {
+  // See dharafs_write_raw_checked's own matching comment.
+  if dharafs_recovery_active_get() == (1 as u32) {
+    return 0 - 3;
+  }
   let meta_buf: mut ref i64 = dharafs_stat_scratch_get();
   let stat_status: i64 = dharafs_stat_raw(path_buf, path_len, meta_buf);
   if stat_status != 0 {
@@ -1032,6 +1074,21 @@ fn dharafs_find_latest_block_raw(path_buf: mut ref i64, path_len: i64) -> i64 {
   let cached_block: i64 = dharafs_dirindex_lookup_raw(path_buf, path_len);
   if cached_block >= 0 {
     return cached_block;
+  }
+
+  // Hardening round: while the background Tier 3 scan is active,
+  // next_block sits at a deliberate placeholder (dharafs_log_max_blk,
+  // see dharafs_init's own comment) and the dirindex is still
+  // genuinely empty -- every dirindex miss during this window would
+  // otherwise fall through to a full linear scan over the ENTIRE
+  // as-yet-unscanned range, the exact unbounded cost dharafs_init's
+  // own near-instant bail-out exists to avoid, just moved to the
+  // first read instead of boot. The boot-time CAN/CANNOT message
+  // already documents the correct, honest answer for this exact case
+  // -- "not found" (never a slow scan) for a path the scan hasn't
+  // reached yet.
+  if dharafs_recovery_active_get() == (1 as u32) {
+    return 0 - 1;
   }
 
   let next_block: u32 = dharafs_state_get_next_block();
@@ -1623,7 +1680,15 @@ fn dharafs_delete_raw(path_buf: mut ref i64, path_len: i64) -> i64 {
   if wr_status != 0 {
     return 1;
   }
+  // Hardening round: same reasoning as dharafs_append_raw's own
+  // identical fix -- this block just received real, verified data (a
+  // tombstone record is still a real record).
+  let _ = dharafs_badblock_clear(next_block as i64);
   let _ = dharafs_state_set(next_block + (1 as u32), next_seq + (1 as u32));
+  // A tombstone advances the real frontier exactly like any other
+  // append -- see src/checkpoint.vani's own dharafs_write_cursor_
+  // persist_fast header comment.
+  let _ = dharafs_write_cursor_persist_fast(buf, next_block + (1 as u32), next_seq + (1 as u32));
   let _ = dharafs_dirindex_upsert_raw(path_buf, path_len, next_block as i64);
   return 0;
 }
@@ -1648,6 +1713,14 @@ fn dharafs_tx_begin_sentinel() -> u32 {
 }
 
 fn dharafs_tx_begin_raw(block_count: i64) -> i64 {
+  // Defense in depth: dharafs_rename_raw (this function's only
+  // caller) goes through dharafs_rename_raw_checked, already gated --
+  // but refuse here too in case a future caller reaches this
+  // directly. Returns 1 (this function's own plain failure code, not
+  // the `_checked` family's negative-error-code convention).
+  if dharafs_recovery_active_get() == (1 as u32) {
+    return 1;
+  }
   let buf: mut ref i64 = dharafs_sd_scratch_get();
   let next_block: u32 = dharafs_state_get_next_block();
   let next_seq: u32 = dharafs_state_get_next_seq();

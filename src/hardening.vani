@@ -11,6 +11,8 @@
 // on-disk block ranges this round adds.
 
 use "./ecc.vani";
+use "./wear.vani";
 use "./badblock.vani";
 use "./suspect.vani";
 use "./checkpoint.vani";
+use "./recovery.vani";

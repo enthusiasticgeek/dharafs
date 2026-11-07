@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* ---- Block I/O: an in-memory "disk" standing in for a real backend. */
 
@@ -90,4 +91,17 @@ int64_t dharafs_log_putc(int64_t c) {
 int64_t dharafs_log_put_hex32(uint32_t v) {
     fprintf(stdout, "%08x", v);
     return 0;
+}
+
+/* ---- Wall-clock microseconds (src/recovery.vani's own per-call time
+ * budget -- see that file's own header comment for why this replaces
+ * DhruvaOS's BCM2835-specific TIMER_CLO). CLOCK_MONOTONIC, truncated
+ * to 32 bits -- matches the wraparound-safe `wrapping_sub` arithmetic
+ * src/recovery.vani already uses, same convention as a real free-
+ * running hardware timer. */
+uint32_t dharafs_backend_now_us(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t us = (uint64_t)ts.tv_sec * 1000000ull + (uint64_t)ts.tv_nsec / 1000ull;
+    return (uint32_t)us;
 }

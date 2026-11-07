@@ -81,3 +81,33 @@ uint32_t dharafs_write_cursor_last_generation_get(void) { return g_write_cursor_
 uint32_t dharafs_write_cursor_last_generation_set(uint32_t v) { g_write_cursor_last_generation = v; return 0; }
 uint32_t dharafs_write_cursor_last_slot_get(void) { return g_write_cursor_last_slot; }
 uint32_t dharafs_write_cursor_last_slot_set(uint32_t v) { g_write_cursor_last_slot = v; return 0; }
+
+/* ---- Wear table: one-sector RAM cache, same shape as the ECC
+ * cache above. */
+
+static uint32_t g_wear_cache_sector_num = 0;
+static uint32_t g_wear_cache_dirty = 0;
+static int64_t g_wear_cache_buf[512 / 8];
+
+uint32_t dharafs_wear_cache_get_sector_num(void) { return g_wear_cache_sector_num; }
+uint32_t dharafs_wear_cache_set_sector_num(uint32_t v) { g_wear_cache_sector_num = v; return 0; }
+uint32_t dharafs_wear_cache_get_dirty(void) { return g_wear_cache_dirty; }
+uint32_t dharafs_wear_cache_set_dirty(uint32_t v) { g_wear_cache_dirty = v; return 0; }
+int64_t *dharafs_wear_cache_buf_get(void) { return g_wear_cache_buf; }
+
+/* ---- Recovery-scan RAM state (src/recovery.vani): never persisted
+ * by design -- a restart mid-scan just restarts cleanly. */
+
+static uint32_t g_recovery_active = 0;
+static uint32_t g_recovery_scan_cursor = 0;
+static uint32_t g_recovery_next_free_blk_found = 0;
+static uint32_t g_recovery_highest_seq_found = 0;
+
+uint32_t dharafs_recovery_active_get(void) { return g_recovery_active; }
+uint32_t dharafs_recovery_active_set(uint32_t v) { g_recovery_active = v; return 0; }
+uint32_t dharafs_recovery_scan_cursor_get(void) { return g_recovery_scan_cursor; }
+uint32_t dharafs_recovery_scan_cursor_set(uint32_t v) { g_recovery_scan_cursor = v; return 0; }
+uint32_t dharafs_recovery_next_free_blk_found_get(void) { return g_recovery_next_free_blk_found; }
+uint32_t dharafs_recovery_next_free_blk_found_set(uint32_t v) { g_recovery_next_free_blk_found = v; return 0; }
+uint32_t dharafs_recovery_highest_seq_found_get(void) { return g_recovery_highest_seq_found; }
+uint32_t dharafs_recovery_highest_seq_found_set(uint32_t v) { g_recovery_highest_seq_found = v; return 0; }

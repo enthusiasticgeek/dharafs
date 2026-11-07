@@ -1,0 +1,327 @@
+// Hardening round: Tier 1 dirindex snapshot (persist/load) + the
+// background Tier 3 recovery scan, ported from DhruvaOS's own
+// kernel_main.vani. See src/core.vani's own dharafs_init for how
+// these combine with checkpoint/write-cursor (src/checkpoint.vani).
+//
+// Design departure from DhruvaOS, by necessity: DhruvaOS drives this
+// scan from a real RTOS task (task_e, woken every 10s) specifically
+// so a safety-critical boot path never blocks on it -- see that
+// project's own 2026-11-01 "RTOS-boot-time hardening round" writeup.
+// This package has no scheduler of its own (by design -- see
+// README.md), so dharafs_init() still arms the SAME near-instant
+// bail-out/background-state-machine, but driving dharafs_recovery_
+// scan_continue() to completion is now the CONSUMER's job: a consumer
+// with its own scheduler calls it periodically (reproducing DhruvaOS's
+// own non-blocking boot property exactly); a consumer with no
+// scheduler at all (e.g. this package's own host test) can just call
+// it in a tight loop immediately after dharafs_init() returns, which
+// reproduces the OLD always-blocking-but-complete behavior -- zero
+// regression for a simple consumer, new capability for one that
+// cares about bounded boot cost.
+extern "C" fn dharafs_backend_now_us() -> u32;
+
+// RAM-only recovery-progress state (runtime/dharafs_hardening_
+// runtime.c) -- deliberately never persisted: a restart mid-scan just
+// restarts the scan cleanly (dharafs_init re-arms it from scratch),
+// which is correct and wear-neutral (pure RAM bookkeeping, zero new
+// writes) rather than a bug to work around.
+extern "C" fn dharafs_recovery_active_get() -> u32;
+extern "C" fn dharafs_recovery_active_set(v: u32) -> u32;
+extern "C" fn dharafs_recovery_scan_cursor_get() -> u32;
+extern "C" fn dharafs_recovery_scan_cursor_set(v: u32) -> u32;
+extern "C" fn dharafs_recovery_next_free_blk_found_get() -> u32;
+extern "C" fn dharafs_recovery_next_free_blk_found_set(v: u32) -> u32;
+extern "C" fn dharafs_recovery_highest_seq_found_get() -> u32;
+extern "C" fn dharafs_recovery_highest_seq_found_set(v: u32) -> u32;
+
+// This package's own log region upper bound (src/core.vani's own
+// dharafs_init uses the same value) -- shared here so the recovery
+// scan and dirindex forward-scan (src/checkpoint.vani) never need
+// their own separate copy of it.
+fn dharafs_log_max_blk() -> i64 { return 2048; }
+
+// Persisted snapshot of the live dirindex -- written ONLY by a
+// consumer's own clean-shutdown path (alongside a checkpoint stamped
+// with the SAME generation), never by anything mid-session. Per-slot
+// record (44 bytes): [0:1) valid, [1:5) hash, [5:6) pathlen, [6:38)
+// path bytes (zero-padded), [38:42) block, [42:44) reserved. 11 slots
+// fit per 512-byte block after its own 4-byte checksum header; 256
+// slots (dirindex_max_slots(), src/core.vani) need ceil(256/11)=24
+// data blocks -- same sizing as DhruvaOS (this is purely about the
+// dirindex table's own fixed size, not device geometry, so it needs
+// no rescaling). Header+data live at 4416-4440, right after
+// src/suspect.vani's own pool (4408-4415) -- see README.md for the
+// full layout.
+fn dharafs_dirindex_snapshot_slot_bytes() -> i64 { return 44; }
+fn dharafs_dirindex_snapshot_slots_per_block() -> i64 { return 11; }
+fn dharafs_dirindex_snapshot_data_blocks() -> i64 { return 24; }
+fn dharafs_dirindex_snapshot_header_block() -> i64 { return 4416; }
+fn dharafs_dirindex_snapshot_data_base() -> i64 { return 4417; }
+fn dharafs_dirindex_snapshot_block_for(slot: i64) -> i64 {
+  return dharafs_dirindex_snapshot_data_base() + (slot / dharafs_dirindex_snapshot_slots_per_block());
+}
+
+// Returns 0 on success, -1 on any write/read-back failure -- caller
+// must NOT then write a clean_shutdown=1 checkpoint if this fails
+// (same "only promise what actually committed" discipline
+// src/badblock.vani's own persist-before-checkpoint-write already
+// follows).
+fn dharafs_dirindex_snapshot_persist(generation: u32) -> i64 {
+  let scratch: mut ref i64 = dharafs_alloc_bytes(512);
+  let blk: i64 = 0;
+  while blk < dharafs_dirindex_snapshot_data_blocks() {
+    let z: i64 = 0;
+    while z < 512 {
+      let _ = buf_write_byte(scratch, z as u32, 0 as u32);
+      z = z + 1;
+    }
+    let base_slot: i64 = blk * dharafs_dirindex_snapshot_slots_per_block();
+    let s: i64 = 0;
+    while s < dharafs_dirindex_snapshot_slots_per_block() {
+      let slot: i64 = base_slot + s;
+      if slot < dirindex_max_slots() {
+        if dirindex_get_valid_at(slot as u32) == 1 {
+          let off: i64 = 4 + s * dharafs_dirindex_snapshot_slot_bytes();
+          let path_len: i64 = dirindex_get_pathlen_at(slot as u32);
+          let _ = buf_write_byte(scratch, off as u32, 1 as u32);
+          let _ = buf_write_u32(scratch, (off + 1) as u32, dirindex_get_hash_at(slot as u32) as u32);
+          let _ = buf_write_byte(scratch, (off + 5) as u32, path_len as u32);
+          let k: i64 = 0;
+          while k < path_len {
+            let pb: u32 = dirindex_get_path_byte((slot * dirindex_max_path_bytes() + k) as u32) as u32;
+            let _ = buf_write_byte(scratch, (off + 6 + k) as u32, pb);
+            k = k + 1;
+          }
+          let _ = buf_write_u32(scratch, (off + 38) as u32, dirindex_get_block_at(slot as u32) as u32);
+        }
+      }
+      s = s + 1;
+    }
+    let computed: u32 = buf_checksum(scratch, 4 as u32, 508 as u32);
+    let _ = buf_write_u32(scratch, 0 as u32, computed);
+    let wr_status: i64 = dharafs_block_write_raw(dharafs_dirindex_snapshot_block_for(base_slot), scratch);
+    if wr_status != 0 {
+      return 0 - 1;
+    }
+    blk = blk + 1;
+  }
+  // Header last -- see dharafs_dirindex_snapshot_load's own comment
+  // below for why it's read FIRST but written LAST.
+  let header: mut ref i64 = dharafs_alloc_bytes(512);
+  let hz: i64 = 0;
+  while hz < 512 {
+    let _ = buf_write_byte(header, hz as u32, 0 as u32);
+    hz = hz + 1;
+  }
+  let _ = buf_write_u32(header, 0 as u32, 0x44584944 as u32); // "DXID"
+  let _ = buf_write_u32(header, 4 as u32, generation);
+  let header_checksum: u32 = buf_checksum(header, 8 as u32, 504 as u32);
+  let _ = buf_write_u32(header, 504 as u32, header_checksum);
+  let header_wr_status: i64 = dharafs_block_write_raw(dharafs_dirindex_snapshot_header_block(), header);
+  if header_wr_status != 0 {
+    return 0 - 1;
+  }
+  return 0;
+}
+
+// Returns 1 if a valid, generation-matching snapshot was loaded into
+// the (already-reset) RAM dirindex, 0 otherwise -- a 0 return means
+// "proceed exactly as if this function didn't exist," never a
+// correctness risk: dharafs_dirindex_reset() already left every slot
+// invalid and dharafs_find_latest_block_raw's own miss path always
+// falls back to a real scan regardless.
+//
+// Unlike DhruvaOS's own version, this port does NOT stamp last_used
+// on loaded slots -- this package's own dirindex (src/core.vani) has
+// no LRU-eviction tracking (a separate, later DhruvaOS feature not in
+// scope for this round), so there's nothing to stamp.
+fn dharafs_dirindex_snapshot_load(expect_generation: u32) -> i64 {
+  let header: mut ref i64 = dharafs_alloc_bytes(512);
+  // Bare single-attempt reads throughout -- same bootstrap philosophy
+  // as src/badblock.vani's own load.
+  let header_rd: i64 = dharafs_block_read_once_with_ecc(dharafs_dirindex_snapshot_header_block(), header);
+  if header_rd != 0 {
+    return 0;
+  }
+  let magic: u32 = buf_read_u32(header, 0 as u32);
+  if magic != (0x44584944 as u32) {
+    return 0;
+  }
+  let gen_stored: u32 = buf_read_u32(header, 4 as u32);
+  if gen_stored != expect_generation {
+    return 0;
+  }
+  let header_computed: u32 = buf_checksum(header, 8 as u32, 504 as u32);
+  let header_stored_checksum: u32 = buf_read_u32(header, 504 as u32);
+  if header_computed != header_stored_checksum {
+    return 0;
+  }
+
+  let scratch: mut ref i64 = dharafs_alloc_bytes(512);
+  let blk: i64 = 0;
+  while blk < dharafs_dirindex_snapshot_data_blocks() {
+    let base_slot: i64 = blk * dharafs_dirindex_snapshot_slots_per_block();
+    let rd_status: i64 = dharafs_block_read_once_with_ecc(dharafs_dirindex_snapshot_block_for(base_slot), scratch);
+    if rd_status != 0 {
+      let _ = dharafs_dirindex_reset();
+      return 0;
+    }
+    let stored: u32 = buf_read_u32(scratch, 0 as u32);
+    let computed: u32 = buf_checksum(scratch, 4 as u32, 508 as u32);
+    if stored != computed {
+      let _ = dharafs_dirindex_reset();
+      return 0;
+    }
+    let s: i64 = 0;
+    while s < dharafs_dirindex_snapshot_slots_per_block() {
+      let slot: i64 = base_slot + s;
+      if slot < dirindex_max_slots() {
+        let off: i64 = 4 + s * dharafs_dirindex_snapshot_slot_bytes();
+        let slot_valid: u32 = buf_read_byte(scratch, off as u32);
+        if slot_valid == (1 as u32) {
+          let path_len: i64 = buf_read_byte(scratch, (off + 5) as u32) as i64;
+          let _ = dirindex_set_valid_at(slot as u32, 1 as u32);
+          let _ = dirindex_set_hash_at(slot as u32, buf_read_u32(scratch, (off + 1) as u32));
+          let _ = dirindex_set_pathlen_at(slot as u32, path_len as u32);
+          let k: i64 = 0;
+          while k < path_len {
+            let pb: u32 = buf_read_byte(scratch, (off + 6 + k) as u32);
+            let _ = dirindex_set_path_byte((slot * dirindex_max_path_bytes() + k) as u32, pb);
+            k = k + 1;
+          }
+          let _ = dirindex_set_block_at(slot as u32, buf_read_u32(scratch, (off + 38) as u32));
+        }
+      }
+      s = s + 1;
+    }
+    blk = blk + 1;
+  }
+  return 1;
+}
+
+fn dharafs_recovery_scan_real_reads_per_call() -> i64 { return 2048; }
+
+// 200ms, matching DhruvaOS's own already-validated choice (its own
+// critical-section worst case elsewhere) -- a hard backstop against a
+// runaway loop if dharafs_backend_now_us() ever misbehaves, not the
+// real governor (that's the time budget below).
+fn dharafs_recovery_scan_budget_us() -> u32 { return 200000 as u32; }
+
+// The background continuation of dharafs_init's own near-instant
+// bail-out (src/core.vani) -- a consumer with a scheduler calls this
+// periodically for as long as dharafs_recovery_active_get() stays 1;
+// a consumer with none can call it in a loop right after dharafs_init
+// returns. Reuses the EXACT validity criteria the old (and this
+// package's OWN pre-hardening-round) inline scan used (checksum + seq
+// != 0 + tx_begin-group completion proof) -- correctness is
+// unchanged, only WHEN/how the work is driven.
+//
+// Bounded by REAL reads, not raw block count: a known-bad block
+// (dharafs_badblock_is_marked) costs zero real I/O to skip, so
+// walking through a long already-classified run inside one call is
+// free and doesn't count against the budget.
+fn dharafs_recovery_scan_continue(buf: mut ref i64, budget_us: u32) -> i64 {
+  if dharafs_recovery_active_get() == (0 as u32) {
+    return 0;
+  }
+  let max_blk: i64 = dharafs_log_max_blk();
+  let blk: i64 = dharafs_recovery_scan_cursor_get() as i64;
+  let next_free_blk: i64 = dharafs_recovery_next_free_blk_found_get() as i64;
+  let highest_seq: u32 = dharafs_recovery_highest_seq_found_get();
+  let real_reads: i64 = 0;
+  let diag_total_bad: i64 = 0;
+  let call_t0: u32 = dharafs_backend_now_us();
+  while (blk < max_blk) && (real_reads < dharafs_recovery_scan_real_reads_per_call()) && (wrapping_sub(dharafs_backend_now_us(), call_t0) < budget_us) {
+    if dharafs_badblock_is_marked(blk) == 1 {
+      blk = blk + 1;
+    } else {
+    real_reads = real_reads + 1;
+    let rd_status: i64 = dharafs_block_read(blk, buf);
+    let stored_checksum: u32 = buf_read_u32(buf, 0 as u32);
+    let computed_checksum: u32 = buf_checksum(buf, 4 as u32, 508 as u32);
+    let this_seq: u32 = buf_read_u32(buf, 4 as u32);
+    let block_ok: i64 = if (rd_status != 0) || (stored_checksum != computed_checksum) || (this_seq == (0 as u32)) { 0 } else { 1 };
+    if block_ok == 0 {
+      let _ = dharafs_badblock_mark(blk);
+      diag_total_bad = diag_total_bad + 1;
+      if (diag_total_bad % 64) == 0 {
+        let _ = dharafs_badblock_bitmap_persist();
+      }
+      blk = blk + 1;
+    } else {
+    let this_path_len: u32 = buf_read_u32(buf, 8 as u32);
+    if this_path_len == dharafs_tx_begin_sentinel() {
+      let block_count: i64 = buf_read_u32(buf, 44 as u32) as i64;
+      let tx_ok: i64 = 1;
+      let j: i64 = 1;
+      while j <= block_count {
+        let check_blk: i64 = blk + j;
+        if check_blk >= max_blk {
+          tx_ok = 0;
+        } else {
+          let rd2: i64 = dharafs_block_read(check_blk, buf);
+          if rd2 != 0 {
+            tx_ok = 0;
+          } else {
+            let sc2: u32 = buf_read_u32(buf, 0 as u32);
+            let cc2: u32 = buf_checksum(buf, 4 as u32, 508 as u32);
+            let seq2: u32 = buf_read_u32(buf, 4 as u32);
+            if (sc2 != cc2) || (seq2 == (0 as u32)) {
+              tx_ok = 0;
+            }
+          }
+        }
+        j = j + 1;
+      }
+      if tx_ok == 1 {
+        highest_seq = this_seq + (block_count as u32);
+        let jj: i64 = 1;
+        while jj <= block_count {
+          let idx_blk: i64 = blk + jj;
+          let rd3: i64 = dharafs_block_read(idx_blk, buf);
+          if rd3 == 0 {
+            let plen3: u32 = buf_read_u32(buf, 8 as u32);
+            let _ = dharafs_dirindex_upsert(buf, 12, plen3 as i64, idx_blk);
+          }
+          jj = jj + 1;
+        }
+        blk = blk + 1 + block_count;
+        next_free_blk = blk;
+      } else {
+        blk = max_blk;
+      }
+    } else {
+      if this_seq > highest_seq {
+        highest_seq = this_seq;
+      }
+      let _ = dharafs_dirindex_upsert(buf, 12, this_path_len as i64, blk);
+      blk = blk + 1;
+      next_free_blk = blk;
+    }
+    }
+    }
+  }
+  let _ = dharafs_recovery_scan_cursor_set(blk as u32);
+  let _ = dharafs_recovery_next_free_blk_found_set(next_free_blk as u32);
+  let _ = dharafs_recovery_highest_seq_found_set(highest_seq);
+  if blk >= max_blk {
+    let _ = dharafs_badblock_bitmap_persist();
+    let _ = dharafs_suspect_table_persist();
+    let _ = dharafs_state_set(next_free_blk as u32, highest_seq + (1 as u32));
+    let _ = dharafs_recovery_active_set(0 as u32);
+    let _ = dharafs_log_puts("DharaFS: background recovery scan complete -- reads/writes/deletes/renames fully available.\n");
+    // Establish a fresh (not clean -- this run never reached a clean
+    // shutdown) checkpoint now that the true tail is finally known.
+    // This is what breaks the catch-22 a checkpoint-less device is
+    // otherwise stuck in (no checkpoint -> always full recovery ->
+    // never finishes long enough for a clean shutdown to write one):
+    // the VERY NEXT boot, even with no explicit clean shutdown in
+    // between, now gets Tier 2 instead of another full background
+    // scan.
+    let ckpt_lookup: DharaFsCheckpoint = dharafs_checkpoint_lookup();
+    let ckpt_slot: i64 = if ckpt_lookup.valid == 1 { dharafs_checkpoint_next_slot(ref ckpt_lookup) } else { 0 };
+    let ckpt_gen: u32 = if ckpt_lookup.valid == 1 { ckpt_lookup.generation + (1 as u32) } else { 1 as u32 };
+    let _ = dharafs_checkpoint_write(ckpt_gen, dharafs_state_get_log_start(), next_free_blk as u32, ckpt_slot, 0 as u32, highest_seq + (1 as u32), dharafs_write_cursor_last_generation_get());
+  }
+  return 0;
+}
