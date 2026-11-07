@@ -1,0 +1,197 @@
+// Hardening round: two-tier bad-block classification (suspect, then
+// confirmed-bad), ported from DhruvaOS's own kernel_main.vani
+// (dharafs_suspect_* family + dharafs_badblock_report_failure/
+// dharafs_suspect_forgive_on_success). A block that fails once is
+// only SUSPECTED (benefit of the doubt -- most real-world SD wedges
+// this policy is modeled on turn out to be a controller/driver hiccup
+// a fresh boot's own reinit clears, not genuine media damage); only a
+// SECOND independent failure (one that survived from an earlier
+// boot's own persisted suspect table) promotes it to confirmed-bad via
+// src/badblock.vani.
+
+// RAM state (runtime/dharafs_hardening_runtime.c): a 120-entry table
+// of suspect block numbers (480 bytes -- unchanged from DhruvaOS's
+// own sizing; this is a policy cap on simultaneous suspects, not tied
+// to device geometry, so it doesn't need rescaling for this package's
+// smaller log region) plus dirty/count/generation/pool-slot
+// bookkeeping.
+extern "C" fn dharafs_suspect_buf_get() -> mut ref i64;
+extern "C" fn dharafs_suspect_dirty_get() -> u32;
+extern "C" fn dharafs_suspect_dirty_set(v: u32) -> u32;
+extern "C" fn dharafs_suspect_count_get() -> u32;
+extern "C" fn dharafs_suspect_count_set(v: u32) -> u32;
+extern "C" fn dharafs_suspect_last_generation_get() -> u32;
+extern "C" fn dharafs_suspect_last_generation_set(v: u32) -> u32;
+extern "C" fn dharafs_suspect_last_pool_slot_get() -> u32;
+extern "C" fn dharafs_suspect_last_pool_slot_set(v: u32) -> u32;
+
+fn dharafs_suspect_max_entries() -> i64 { return 120; }
+fn dharafs_suspect_pool_size() -> i64 { return 8; }
+fn dharafs_suspect_table_block_at(pool_idx: i64) -> i64 {
+  return 4408 + pool_idx;
+}
+// 120 entries * 4 bytes = 480 bytes of data start at offset 4, ending
+// at offset 484 -- generation sits right after, in the already-
+// checksummed [4,512) region's own unused tail.
+fn dharafs_suspect_table_generation_offset() -> u32 { return 484 as u32; }
+
+fn dharafs_suspect_find_slot(blk: i64) -> i64 {
+  let buf: mut ref i64 = dharafs_suspect_buf_get();
+  let i: i64 = 0;
+  while i < dharafs_suspect_max_entries() {
+    let stored: u32 = buf_read_u32(buf, (4 + i * 4) as u32);
+    if (stored as i64) == blk {
+      return i;
+    }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+// Cheap, O(1) in the common (healthy-device) case -- a real caller
+// checks this on every successful read/write (see dharafs_suspect_
+// forgive_on_success below), so the zero-suspects case must never pay
+// the 120-entry linear scan dharafs_suspect_find_slot would otherwise
+// cost on every single access.
+fn dharafs_suspect_is_pending(blk: i64) -> i64 {
+  if dharafs_suspect_count_get() == (0 as u32) {
+    return 0;
+  }
+  return if dharafs_suspect_find_slot(blk) >= 0 { 1 } else { 0 };
+}
+
+// Returns 0 on success, -1 if the table is already full (every slot
+// occupied by a DIFFERENT block) -- caller must escalate immediately
+// in that case rather than silently lose tracking of a real failure.
+fn dharafs_suspect_add(blk: i64) -> i64 {
+  if dharafs_suspect_find_slot(blk) >= 0 {
+    return 0;
+  }
+  let buf: mut ref i64 = dharafs_suspect_buf_get();
+  let i: i64 = 0;
+  while i < dharafs_suspect_max_entries() {
+    let stored: u32 = buf_read_u32(buf, (4 + i * 4) as u32);
+    if stored == (0 as u32) {
+      let _ = buf_write_u32(buf, (4 + i * 4) as u32, blk as u32);
+      let _ = dharafs_suspect_count_set(dharafs_suspect_count_get() + (1 as u32));
+      let _ = dharafs_suspect_dirty_set(1 as u32);
+      return 0;
+    }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+fn dharafs_suspect_remove(blk: i64) -> i64 {
+  let slot: i64 = dharafs_suspect_find_slot(blk);
+  if slot < 0 {
+    return 0;
+  }
+  let buf: mut ref i64 = dharafs_suspect_buf_get();
+  let _ = buf_write_u32(buf, (4 + slot * 4) as u32, 0 as u32);
+  let cur: u32 = dharafs_suspect_count_get();
+  if cur > (0 as u32) {
+    let _ = dharafs_suspect_count_set(cur - (1 as u32));
+  }
+  let _ = dharafs_suspect_dirty_set(1 as u32);
+  return 0;
+}
+
+// The real policy entry point: call this (not dharafs_badblock_mark
+// directly) from a genuine, confirmed I/O failure.
+fn dharafs_badblock_report_failure(blk: i64) -> i64 {
+  if dharafs_suspect_is_pending(blk) == 1 {
+    let _ = dharafs_suspect_remove(blk);
+    let _ = dharafs_badblock_mark(blk);
+    return 1;
+  }
+  let add_status: i64 = dharafs_suspect_add(blk);
+  if add_status < 0 {
+    let _ = dharafs_badblock_mark(blk);
+    return 1;
+  }
+  return 0;
+}
+
+// Matches UBI's own "torture test passed -> stays in the free pool,
+// not marked bad" precedent: a suspect block that's since been
+// accessed successfully is forgiven rather than left to sit in the
+// suspect table until a second failure that may never actually come.
+fn dharafs_suspect_forgive_on_success(blk: i64) -> i64 {
+  if dharafs_suspect_is_pending(blk) == 1 {
+    let _ = dharafs_suspect_remove(blk);
+  }
+  return 0;
+}
+
+fn dharafs_suspect_table_load() -> i64 {
+  let buf: mut ref i64 = dharafs_suspect_buf_get();
+  let sd_scratch: mut ref i64 = dharafs_alloc_bytes(512);
+  // Same bare-single-attempt-per-slot philosophy as src/badblock.vani's
+  // own bootstrap load -- losing this on a bad read is the SAFE
+  // direction to fail in (every suspect just gets a fresh benefit of
+  // the doubt).
+  let best_valid: i64 = 0;
+  let best_generation: u32 = 0 as u32;
+  let best_pool_slot: i64 = 0;
+  let p: i64 = 0;
+  while p < dharafs_suspect_pool_size() {
+    let blk: i64 = dharafs_suspect_table_block_at(p);
+    let rd_status: i64 = dharafs_block_read_once_with_ecc(blk, sd_scratch);
+    if rd_status == 0 {
+      let stored: u32 = buf_read_u32(sd_scratch, 0 as u32);
+      let computed: u32 = buf_checksum(sd_scratch, 4 as u32, 508 as u32);
+      if stored == computed {
+        let gen: u32 = buf_read_u32(sd_scratch, dharafs_suspect_table_generation_offset());
+        if (best_valid == 0) || (gen > best_generation) {
+          let _ = buf_copy_bytes(buf, 0 as u32, sd_scratch, 0 as u32, 512 as u32);
+          best_generation = gen;
+          best_pool_slot = p;
+          best_valid = 1;
+        }
+      }
+    }
+    p = p + 1;
+  }
+  if best_valid == 0 {
+    let i: i64 = 0;
+    while i < 512 {
+      let _ = buf_write_byte(buf, i as u32, 0 as u32);
+      i = i + 1;
+    }
+  }
+  // Recompute the cached count from whatever the RAM buffer actually
+  // holds now, rather than trust whatever was true before this load.
+  let count: u32 = 0 as u32;
+  let i2: i64 = 0;
+  while i2 < dharafs_suspect_max_entries() {
+    let stored2: u32 = buf_read_u32(buf, (4 + i2 * 4) as u32);
+    if stored2 != (0 as u32) {
+      count = count + (1 as u32);
+    }
+    i2 = i2 + 1;
+  }
+  let _ = dharafs_suspect_count_set(count);
+  let _ = dharafs_suspect_dirty_set(0 as u32);
+  let _ = dharafs_suspect_last_generation_set(best_generation);
+  let _ = dharafs_suspect_last_pool_slot_set(best_pool_slot as u32);
+  return 0;
+}
+
+fn dharafs_suspect_table_persist() -> i64 {
+  if dharafs_suspect_dirty_get() == (0 as u32) {
+    return 0;
+  }
+  let buf: mut ref i64 = dharafs_suspect_buf_get();
+  let next_gen: u32 = dharafs_suspect_last_generation_get() + (1 as u32);
+  let next_pool_slot: i64 = (dharafs_suspect_last_pool_slot_get() as i64 + 1) % dharafs_suspect_pool_size();
+  let _ = buf_write_u32(buf, dharafs_suspect_table_generation_offset(), next_gen);
+  let computed: u32 = buf_checksum(buf, 4 as u32, 508 as u32);
+  let _ = buf_write_u32(buf, 0 as u32, computed);
+  let _ = dharafs_ecc_skip_next_protect_set(1 as u32);
+  let _ = dharafs_block_write_raw(dharafs_suspect_table_block_at(next_pool_slot), buf);
+  let _ = dharafs_suspect_last_generation_set(next_gen);
+  let _ = dharafs_suspect_last_pool_slot_set(next_pool_slot as u32);
+  let _ = dharafs_suspect_dirty_set(0 as u32);
+  return 0;
+}

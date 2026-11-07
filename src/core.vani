@@ -57,6 +57,17 @@ use "./buf_primitives.vani";
 
 extern "C" fn dharafs_backend_read_block(block_num: i64, buf: mut ref i64) -> i64;
 extern "C" fn dharafs_backend_write_block(block_num: i64, buf: mut ref i64) -> i64;
+// Bootstrap-only sibling of dharafs_backend_read_block: ONE attempt,
+// no retry ladder -- used only by the hardening round's own metadata-
+// pool LOOKUPS (checkpoint/write-cursor/badblock/suspect), each of
+// which already scans every slot in an N-way pool and tolerates any
+// one slot failing outright (see src/ecc.vani's own dharafs_block_
+// read_once_with_ecc). A consumer with a retrying backend (e.g. a
+// real SD driver) implements this as a single raw attempt; a simple
+// consumer (or this package's own host test stub) can just alias it
+// to dharafs_backend_read_block -- identical behavior, no retry
+// ladder exists to skip in the first place.
+extern "C" fn dharafs_backend_read_block_once(block_num: i64, buf: mut ref i64) -> i64;
 extern "C" fn dharafs_alloc_bytes(n: i64) -> mut ref i64;
 extern "C" fn dharafs_log_puts(s: Str) -> i64;
 extern "C" fn dharafs_log_putc(c: i64) -> i64;
@@ -165,17 +176,114 @@ fn str_copy_to_buf(s: Str, out: mut ref i64) -> i64 {
   return 0;
 }
 
+// Little-endian word accessors -- distinct from buf_read/write_u32_be
+// above. The hardening-round structures below (checkpoint, write-
+// cursor) use little-endian on-disk fields (matching their own origin
+// in DhruvaOS's kernel_main.vani byte-for-byte); the ECC table's own
+// magic field uses big-endian (matching ITS origin). Both conventions
+// are kept exactly as extracted rather than normalized to one, so a
+// card carrying real data written by DhruvaOS's own in-tree DharaFS
+// stays byte-compatible with this package's parse/build logic.
+fn buf_write_u32_le(buf: mut ref i64, offset: i64, value: u32) -> i64 {
+  let b0: u32 = value & (0xFF as u32);
+  let b1: u32 = (value >> (8 as u32)) & (0xFF as u32);
+  let b2: u32 = (value >> (16 as u32)) & (0xFF as u32);
+  let b3: u32 = (value >> (24 as u32)) & (0xFF as u32);
+  let _ = buf_write_byte(buf, offset as u32, b0);
+  let _ = buf_write_byte(buf, (offset + 1) as u32, b1);
+  let _ = buf_write_byte(buf, (offset + 2) as u32, b2);
+  let _ = buf_write_byte(buf, (offset + 3) as u32, b3);
+  return 0;
+}
+
+fn buf_read_u32_le(buf: mut ref i64, offset: i64) -> u32 {
+  let b0: u32 = buf_read_byte(buf, offset as u32);
+  let b1: u32 = buf_read_byte(buf, (offset + 1) as u32);
+  let b2: u32 = buf_read_byte(buf, (offset + 2) as u32);
+  let b3: u32 = buf_read_byte(buf, (offset + 3) as u32);
+  return b0 | (b1 << (8 as u32)) | (b2 << (16 as u32)) | (b3 << (24 as u32));
+}
+
+// Byte-range copy between two (possibly different) `mut ref i64`
+// buffers -- word-at-a-time once source/destination offsets share the
+// same mod-4 phase (the common case for this package's own fixed
+// record layouts), falling back to byte-at-a-time only for the
+// unaligned lead-in/trailing remainder. Never pass `byte_len` as a
+// bare `len` parameter name -- vani reserves that identifier.
+fn buf_copy_bytes(dst: mut ref i64, dst_offset: u32, src: mut ref i64, src_offset: u32, byte_count: u32) -> i64 {
+  let same_phase: i64 = if (dst_offset % (4 as u32)) == (src_offset % (4 as u32)) { 1 } else { 0 };
+  let lead_bytes: u32 = if same_phase == 1 { ((4 as u32) - (dst_offset % (4 as u32))) % (4 as u32) } else { byte_count };
+  let lead_bytes_capped: u32 = if lead_bytes > byte_count { byte_count } else { lead_bytes };
+  let i: u32 = 0 as u32;
+  while i < lead_bytes_capped {
+    let b: u32 = buf_read_byte(src, src_offset + i);
+    let _ = buf_write_byte(dst, dst_offset + i, b);
+    i = i + (1 as u32);
+  }
+  if same_phase == 1 {
+    let remaining_after_lead: u32 = byte_count - i;
+    let word_count: u32 = remaining_after_lead / (4 as u32);
+    let w: u32 = 0 as u32;
+    while w < word_count {
+      let word_off: u32 = i + (w * (4 as u32));
+      let v: u32 = buf_read_u32(src, src_offset + word_off);
+      let _ = buf_write_u32(dst, dst_offset + word_off, v);
+      w = w + (1 as u32);
+    }
+    i = i + (word_count * (4 as u32));
+  }
+  while i < byte_count {
+    let b2: u32 = buf_read_byte(src, src_offset + i);
+    let _ = buf_write_byte(dst, dst_offset + i, b2);
+    i = i + (1 as u32);
+  }
+  return 0;
+}
+
+// CRC32 (vani-crc, a real `[deps]` dependency) over the first
+// `byte_count` bytes of a `mut ref i64` buffer -- the hardening-round
+// structures below (checkpoint, write-cursor) build/parse their
+// records through this file's own `mut ref i64` buffer convention,
+// not vani-crc's `[u8; 512]` array parameter, so this is the one
+// adapter point that copies between the two shapes. Same copy-then-
+// call pattern src/ecc.vani already uses to bridge into vani-galois's
+// own `[u8; 512]`-shaped BCH functions.
+fn buf_crc32(buf: mut ref i64, byte_count: i64) -> u32 {
+  let tmp: [u8; 512] = [0 as u8; 512];
+  let i: i64 = 0;
+  while i < byte_count {
+    tmp[i] = buf_read_byte(buf, i as u32) as u8;
+    i = i + 1;
+  }
+  return crc::crc32(ref tmp, byte_count);
+}
+
 fn dharafs_block_read_raw(block_num: i64, buf: mut ref i64) -> i64 {
-  // Consumer-provided: the ONE real hardware seam. DhruvaOS itself
-  // dispatches this to SDHOST/USB-MSD/an in-memory test backend based
-  // on its own dharafs_state_get_block_dev() selector -- that 3-way
-  // dispatch is DhruvaOS-specific convenience, not something this
-  // kernel-agnostic package should hardcode. A consumer wanting
-  // multiple backends implements that behind this one function.
-  return dharafs_backend_read_block(block_num, buf);
+  let status: i64 = dharafs_backend_read_block(block_num, buf);
+  if status != 0 {
+    return status;
+  }
+  // Hardening round: BCH ECC verify/correct (src/ecc.vani) -- a no-op
+  // (returns 0 immediately) outside dharafs_ecc_in_scope's protected
+  // range, so this adds zero behavior change for any block the ECC
+  // table doesn't cover. A result of 9 (uncorrectable -- more than
+  // dharafs_ecc_param_t() bit errors) is returned here exactly like
+  // any other read failure; this package has no retry ladder of its
+  // own to fall back into (that's a consumer backend concern), so the
+  // caller just sees a nonzero status.
+  return dharafs_ecc_verify_on_read(block_num, buf);
 }
 
 fn dharafs_block_write_raw(block_num: i64, buf: mut ref i64) -> i64 {
+  // Hardening round: compute/cache BCH parity BEFORE the real write,
+  // matching DhruvaOS's own placement ("before any hardware register
+  // is touched") -- a no-op outside dharafs_ecc_in_scope. The one-shot
+  // skip flag is captured-and-cleared right here, unconditionally, so
+  // it can never leak into a later, unrelated write if some other
+  // early-return path below ever changed (see dharafs_ecc_skip_next_
+  // protect_get_and_clear's own header comment in src/ecc.vani).
+  let skip_protect: u32 = dharafs_ecc_skip_next_protect_get_and_clear();
+  let _ = dharafs_ecc_protect_on_write(block_num, buf, skip_protect);
   let status: i64 = dharafs_backend_write_block(block_num, buf);
   // Counts every successful commit, across whatever backend(s) the
   // consumer's own dharafs_backend_write_block implements -- the one

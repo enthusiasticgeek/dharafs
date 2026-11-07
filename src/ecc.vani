@@ -1,0 +1,242 @@
+// Hardening round: per-block BCH(t=8) error correction, ported from
+// DhruvaOS's own kernel_main.vani (dharafs_ecc_* family, Round A/its
+// own 2026-10-31 narrowing fix), re-scaled for this package's own
+// smaller 2048-block log region (DhruvaOS's card is ~9220 blocks; this
+// package's own dharafs_log_max_blk() below is 2048 -- see README.md
+// for the full block-layout rationale). Uses vani-galois (a direct
+// relative `use`, NOT a `[deps]` entry -- see vani.toml's own comment
+// for why: vani-galois's internal calls aren't yet self-qualified for
+// the kosh dependency-wrapping mechanism).
+use "../../vani-galois/src/lib.vani";
+
+// RAM-only ECC state (runtime/dharafs_hardening_runtime.c): a one-
+// sector cache (sector_num/dirty/buf) plus the one-shot skip-protect
+// flag core.vani's dharafs_block_write_raw captures-and-clears on
+// every write.
+extern "C" fn dharafs_ecc_cache_get_sector_num() -> u32;
+extern "C" fn dharafs_ecc_cache_set_sector_num(v: u32) -> u32;
+extern "C" fn dharafs_ecc_cache_get_dirty() -> u32;
+extern "C" fn dharafs_ecc_cache_set_dirty(v: u32) -> u32;
+extern "C" fn dharafs_ecc_cache_buf_get() -> mut ref i64;
+extern "C" fn dharafs_ecc_skip_next_protect_set(v: u32) -> u32;
+extern "C" fn dharafs_ecc_skip_next_protect_get_and_clear() -> u32;
+
+fn dharafs_ecc_param_prim_poly() -> u32 { return 0x1b as u32; }
+fn dharafs_ecc_param_m() -> i64 { return 13; }
+fn dharafs_ecc_param_t() -> i64 { return 8; }
+fn dharafs_ecc_param_data_bits() -> i64 { return 512 * 8; }
+fn dharafs_ecc_param_parity_bits() -> i64 { return 104; }
+
+// Same (deg=13, t=8) generator polynomial DhruvaOS's own dharafs_ecc_
+// gen_poly uses -- derived once, offline, per vani-galois's own README
+// recipe (minimal polynomials of alpha^1..alpha^16, LCM'd together),
+// and independently re-validated by vani-galois's own test file using
+// these exact parameters.
+fn dharafs_ecc_gen_poly() -> [u8; 32] {
+  return [
+    0x23 as u8, 0xfb as u8, 0xc4 as u8, 0xc5 as u8, 0x41 as u8, 0x87 as u8, 0x13 as u8, 0x0c as u8,
+    0x7b as u8, 0xe0 as u8, 0x14 as u8, 0xf9 as u8, 0x15 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8,
+    0x00 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8,
+    0x00 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8
+  ];
+}
+
+// Protected range: this package's own log region (dharafs_log_max_blk,
+// src/core.vani's own `dharafs_init` uses the same bound) -- unlike
+// DhruvaOS, this package has no non-ECC-aware tooling writing directly
+// to specific blocks outside the kernel's own read/write path, so
+// there's no analog of DhruvaOS's own kernel-slot exclusion to port;
+// the only exclusion needed is the ECC table's own backing blocks
+// (self-reference, below).
+fn dharafs_ecc_scope_end() -> i64 { return 2048; }
+
+// Hardening-round metadata base: immediately after the existing
+// media-crypto metadata region (src/media_crypto.vani's own
+// dharafs_crypto_meta_sector_for, blocks 4000-4127 for this package's
+// 2048-block log region) -- see README.md for the full new-region
+// layout table. 128 sectors = ceil(2048/16), same "16 packed 32-byte
+// entries per 512-byte sector" convention as DhruvaOS's own table.
+fn dharafs_ecc_table_base() -> i64 { return 4224; }
+fn dharafs_ecc_table_sector_count() -> i64 { return 128; } // ceil(2048/16)
+
+fn dharafs_ecc_in_scope(block_num: i64) -> i64 {
+  if block_num < 0 {
+    return 0;
+  }
+  if block_num >= dharafs_ecc_scope_end() {
+    return 0;
+  }
+  if (block_num >= dharafs_ecc_table_base()) && (block_num < (dharafs_ecc_table_base() + dharafs_ecc_table_sector_count())) {
+    return 0;
+  }
+  return 1;
+}
+
+fn dharafs_ecc_table_sector_for(block_num: i64) -> i64 {
+  return dharafs_ecc_table_base() + (block_num / 16);
+}
+
+fn dharafs_ecc_table_offset_for(block_num: i64) -> i64 {
+  return (block_num % 16) * 32;
+}
+
+// One-sector RAM cache (runtime/dharafs_hardening_runtime.c), same
+// shape as DhruvaOS's own dharafs_ecc_cache_ensure/_flush. Sector 0 is
+// never a real ECC-table sector (the table starts at block 4224), so
+// it doubles safely as the cache's own "nothing loaded yet" sentinel.
+//
+// Uses dharafs_backend_read/write_block_once directly -- NOT
+// dharafs_block_read_raw/write_raw (this file's own callers) -- same
+// cycle-avoidance reasoning as DhruvaOS's own matching comment:
+// dharafs_block_write_raw -> dharafs_ecc_protect_on_write ->
+// dharafs_ecc_cache_ensure -> dharafs_block_write_raw again would be a
+// genuine self-recursive cycle. Losing the backend's own retry
+// behavior (if any) for the table's OWN I/O is an accepted, bounded
+// tradeoff: a failed table read/write only degrades to "can't correct
+// this sector's blocks until next successful access," never a
+// correctness bug.
+fn dharafs_ecc_cache_ensure(sector_num: i64) -> i64 {
+  let cur: u32 = dharafs_ecc_cache_get_sector_num();
+  if (cur as i64) == sector_num {
+    return 0;
+  }
+  if (cur != (0 as u32)) && (dharafs_ecc_cache_get_dirty() == (1 as u32)) {
+    let _ = dharafs_backend_write_block(cur as i64, dharafs_ecc_cache_buf_get());
+  }
+  let cache_buf: mut ref i64 = dharafs_ecc_cache_buf_get();
+  let read_status: i64 = dharafs_backend_read_block_once(sector_num, cache_buf);
+  if read_status != 0 {
+    let z: i64 = 0;
+    while z < 512 {
+      let _ = buf_write_byte(cache_buf, z as u32, 0 as u32);
+      z = z + 1;
+    }
+  }
+  let _ = dharafs_ecc_cache_set_sector_num(sector_num as u32);
+  let _ = dharafs_ecc_cache_set_dirty(0 as u32);
+  return 0;
+}
+
+// Flushes the currently-cached sector if dirty. A consumer with a
+// scheduler of its own should call this at well-known points
+// (equivalent to DhruvaOS's own compaction-completion/shutdown/reboot
+// call sites) -- a crash before this runs only means blocks sharing
+// the still-dirty sector can't be CORRECTED if later found corrupted
+// (falls back to plain checksum-failure behavior), never that wrong
+// data is trusted.
+fn dharafs_ecc_cache_flush() -> i64 {
+  let cur: u32 = dharafs_ecc_cache_get_sector_num();
+  if (cur != (0 as u32)) && (dharafs_ecc_cache_get_dirty() == (1 as u32)) {
+    let _ = dharafs_backend_write_block(cur as i64, dharafs_ecc_cache_buf_get());
+    let _ = dharafs_ecc_cache_set_dirty(0 as u32);
+  }
+  return 0;
+}
+
+// One-shot "this write is a known-blank pattern, skip the real BCH
+// encode" flag -- set by erase/relocate code right before a write it
+// already knows is all-zero content not worth protecting. Captured-
+// and-cleared by dharafs_block_write_raw itself (src/core.vani), on
+// EVERY write, unconditionally -- never left to leak into a later,
+// unrelated write.
+fn dharafs_ecc_protect_on_write(block_num: i64, buf: mut ref i64, skip_protect: u32) -> i64 {
+  if dharafs_ecc_in_scope(block_num) == 0 {
+    return 0;
+  }
+  if skip_protect == (1 as u32) {
+    let sector_num: i64 = dharafs_ecc_table_sector_for(block_num);
+    let _ = dharafs_ecc_cache_ensure(sector_num);
+    let cache_buf: mut ref i64 = dharafs_ecc_cache_buf_get();
+    let off: i64 = dharafs_ecc_table_offset_for(block_num);
+    let _ = buf_write_u32_be(cache_buf, off, 0 as u32);
+    let _ = dharafs_ecc_cache_set_dirty(1 as u32);
+    return 0;
+  }
+  let plain: [u8; 512] = [0 as u8; 512];
+  let i: i64 = 0;
+  while i < 512 {
+    plain[i] = buf_read_byte(buf, i as u32) as u8;
+    i = i + 1;
+  }
+  let gen: [u8; 32] = dharafs_ecc_gen_poly();
+  let parity: [u8; 32] = bch_zero32_bytes();
+  let _ = bch_encode(ref plain, dharafs_ecc_param_data_bits(), ref gen, dharafs_ecc_param_parity_bits(), mut ref parity);
+
+  let sector_num: i64 = dharafs_ecc_table_sector_for(block_num);
+  let _ = dharafs_ecc_cache_ensure(sector_num);
+  let cache_buf: mut ref i64 = dharafs_ecc_cache_buf_get();
+  let off: i64 = dharafs_ecc_table_offset_for(block_num);
+  let _ = buf_write_u32_be(cache_buf, off, 0x44454343 as u32); // "DECC"
+  let _ = buf_write_byte(cache_buf, (off + 4) as u32, dharafs_ecc_param_t() as u32);
+  let _ = buf_write_byte(cache_buf, (off + 5) as u32, dharafs_ecc_param_m() as u32);
+  let _ = buf_write_byte(cache_buf, (off + 6) as u32, 0 as u32);
+  let _ = buf_write_byte(cache_buf, (off + 7) as u32, 0 as u32);
+  let pi: i64 = 0;
+  while pi < 24 {
+    let _ = buf_write_byte(cache_buf, (off + 8 + pi) as u32, parity[pi] as u32);
+    pi = pi + 1;
+  }
+  let _ = dharafs_ecc_cache_set_dirty(1 as u32);
+  return 0;
+}
+
+// Verifies this block against its stored ECC parity, correcting it in
+// place if within the t=8 budget. Returns 0 (clean, or no stored entry
+// to check against -- a block written before ECC existed, or outside
+// this package's own scope) or 9 (uncorrectable -- never silently
+// returns corrupted bytes as if they were good).
+fn dharafs_ecc_verify_on_read(block_num: i64, buf: mut ref i64) -> i64 {
+  if dharafs_ecc_in_scope(block_num) == 0 {
+    return 0;
+  }
+  let sector_num: i64 = dharafs_ecc_table_sector_for(block_num);
+  let _ = dharafs_ecc_cache_ensure(sector_num);
+  let cache_buf: mut ref i64 = dharafs_ecc_cache_buf_get();
+  let off: i64 = dharafs_ecc_table_offset_for(block_num);
+  let magic: u32 = buf_read_u32_be(cache_buf, off);
+  if magic != (0x44454343 as u32) {
+    return 0;
+  }
+  let plain: [u8; 512] = [0 as u8; 512];
+  let i: i64 = 0;
+  while i < 512 {
+    plain[i] = buf_read_byte(buf, i as u32) as u8;
+    i = i + 1;
+  }
+  let parity: [u8; 32] = bch_zero32_bytes();
+  let pi: i64 = 0;
+  while pi < 24 {
+    parity[pi] = buf_read_byte(cache_buf, (off + 8 + pi) as u32) as u8;
+    pi = pi + 1;
+  }
+  let corrected: i64 = bch_decode_correct(mut ref plain, dharafs_ecc_param_data_bits(), mut ref parity, dharafs_ecc_param_parity_bits(),
+                                          dharafs_ecc_param_prim_poly(), dharafs_ecc_param_m(), dharafs_ecc_param_t());
+  if corrected > 0 {
+    let j: i64 = 0;
+    while j < 512 {
+      let _ = buf_write_byte(buf, j as u32, plain[j] as u32);
+      j = j + 1;
+    }
+    let _ = dharafs_log_puts("DharaFS ECC: corrected a bit error\n");
+    return 0;
+  }
+  if corrected < 0 {
+    let _ = dharafs_log_puts("DharaFS ECC: UNCORRECTABLE error\n");
+    return 9;
+  }
+  return 0;
+}
+
+// Bootstrap-only sibling of dharafs_block_read_raw: ONE raw attempt
+// plus the same ECC verify/correct step, but deliberately NO retry
+// ladder. Used only by the hardening round's own metadata-pool
+// lookups (checkpoint/write-cursor/badblock/suspect) -- each already
+// scans every slot in an N-way pool and tolerates any one slot
+// failing outright, so retrying a single slot before moving on to the
+// next is pure waste (and, on a backend with a real retry ladder,
+// potentially very slow -- see DhruvaOS's own history of this exact
+// bug). ECC correction is kept (it's a free, RAM-only decode).
+fn dharafs_block_read_once_with_ecc(block_num: i64, buf: mut ref i64) -> i64 {
+  let result: i64 = dharafs_backend_read_block_once(block_num, buf);
+  return if result == 0 { dharafs_ecc_verify_on_read(block_num, buf) } else { result };
+}

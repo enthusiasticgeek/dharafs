@@ -23,12 +23,15 @@
 
 /* ---- Block I/O: an in-memory "disk" standing in for a real backend. */
 
-/* 4224: covers dharafs_init's 0..2047 log-region scan plus Tier 2's
- * media-encryption metadata region (blocks 4000+, one 32-byte entry
- * per tracked data block, 16 packed per 512-byte sector -- needs at
- * least 4000 + 2048/16 = 4128 blocks; raised with margin), even though
- * Tier 1 alone never touches anything past ~2048. */
-#define HOST_DISK_BLOCKS 4224
+/* 4480: covers dharafs_init's 0..2047 log-region scan, Tier 2's
+ * media-encryption metadata region (blocks 4000-4127), and the
+ * hardening round's own new metadata region (4224-4415: ECC table
+ * 4224-4351, wear table 4352-4383, checkpoint pool 4384-4391,
+ * write-cursor pool 4392-4399, bad-block bitmap pool 4400-4407,
+ * suspect-table pool 4408-4415 -- see README.md for the full layout),
+ * rounded up with margin. Tier 1 alone never touches anything past
+ * ~2048. */
+#define HOST_DISK_BLOCKS 4480
 #define HOST_DISK_BLOCK_BYTES 512
 static unsigned char g_virtual_disk[HOST_DISK_BLOCKS * HOST_DISK_BLOCK_BYTES];
 
@@ -52,6 +55,15 @@ int64_t dharafs_backend_write_block(int64_t block_num, int64_t *buf) {
 
 void host_virtual_disk_reset(void) {
     memset(g_virtual_disk, 0, sizeof(g_virtual_disk));
+}
+
+/* Bootstrap-only sibling of dharafs_backend_read_block (see
+ * src/core.vani's own header comment on dharafs_backend_read_block_
+ * once): this host stub has no retry ladder to skip in the first
+ * place, so it's simply an alias. A real backend with its own retry
+ * logic would give this one a single-attempt-only body instead. */
+int64_t dharafs_backend_read_block_once(int64_t block_num, int64_t *buf) {
+    return dharafs_backend_read_block(block_num, buf);
 }
 
 /* ---- Allocator: calloc, not malloc -- DharaFS relies on freshly

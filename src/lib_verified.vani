@@ -6,6 +6,7 @@
 // three dharafs_crypto_* hook functions (see test/host_stubs.c).
 
 use "./core.vani";
+use "./hardening.vani";
 use "./crypto.vani";
 use "./verified_io.vani";
 

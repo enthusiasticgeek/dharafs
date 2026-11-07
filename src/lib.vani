@@ -10,6 +10,7 @@
 // see README.md's "Tier 2" section.
 
 use "./core.vani";
+use "./hardening.vani";
 
 // Media-encryption hook -- OPTIONAL. If you don't want this feature,
 // provide a trivial stub: dharafs_crypto_get_enabled always returns 0

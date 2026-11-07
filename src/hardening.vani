@@ -1,0 +1,16 @@
+// Hardening round (ported from DhruvaOS's own real-hardware SD-
+// reliability work): BCH ECC, bad-block/suspect-block classification,
+// and three-tier boot recovery (checkpoint + write-cursor; the
+// background scan itself is src/recovery.vani, pulled in separately
+// by src/core.vani's own dharafs_init). One `use` line brings in all
+// of it -- see each file's own header comment for why these are
+// always bundled rather than toggled independently (they're tightly
+// coupled: badblock/suspect classification feed off ECC verify
+// results, checkpoint/write-cursor both depend on this reliability
+// layer existing). See README.md's new layout table for the exact
+// on-disk block ranges this round adds.
+
+use "./ecc.vani";
+use "./badblock.vani";
+use "./suspect.vani";
+use "./checkpoint.vani";

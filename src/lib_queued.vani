@@ -8,6 +8,7 @@
 // test/host_stubs_scheduler_stub.c).
 
 use "./core.vani";
+use "./hardening.vani";
 use "./fsqueue.vani";
 
 // Media-encryption hook -- OPTIONAL, same contract as src/lib.vani.

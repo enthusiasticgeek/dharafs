@@ -4,11 +4,31 @@ version     = "0.1.0"
 entry       = "src/lib.vani"
 authors     = "enthusiasticgeek"
 license     = "Apache-2.0"
-description = "Kernel-agnostic log-structured filesystem: append-only records, checksums, permissions/attributes, rename+transactions, a hashed directory index, and snapshots. Extracted from Dhruva OS. Requires the consuming kernel to provide block I/O, an allocator, and a logging sink -- see README.md. Optional add-ons, each its own entry point: real ChaCha20-Poly1305 AEAD media encryption, SHA-256-verified companion-file I/O, and a priority-aware FS request queue (src/lib_tier3.vani = all three)."
+description = "Kernel-agnostic log-structured filesystem: append-only records, checksums, permissions/attributes, rename+transactions, a hashed directory index, snapshots, three-tier boot recovery (checkpoints + bounded background scan), bad-block/suspect-block classification, BCH ECC, and NAND-FTL wear-leveling with N-way metadata rotation. Extracted from Dhruva OS. Requires the consuming kernel to provide block I/O, an allocator, and a logging sink -- see README.md. Optional add-ons, each its own entry point: real ChaCha20-Poly1305 AEAD media encryption, SHA-256-verified companion-file I/O, and a priority-aware FS request queue (src/lib_tier3.vani = all three)."
 registry    = "kosh"
 
 [deps]
-# No external deps -- the media-encryption hook calls out to
-# consumer-provided extern functions (see README.md) rather than
-# vendoring a crypto suite; a real AEAD implementation is a separate,
-# optional add-on, not a hard dependency of the core filesystem.
+# Real registry dependency once published -- `path` works today for
+# local development without needing a publish step (see its own
+# README). crc32 has no internal cross-function calls, so it's a
+# clean `[deps]` consumer with no namespace-qualification migration
+# needed on its side.
+crc = { path = "../vani-crc" }
+# vani-galois is NOT listed here: its own internal calls (e.g.
+# galois_mul invoked from its own BCH decode code) aren't yet
+# self-qualified for vani-compiler's kosh dependency-wrapping
+# mechanism (every `[deps]` entry's source gets wrapped in
+# `module <pkgname> { ... }`, and that package would need every one
+# of its own intra-file calls written as `galois::galois_mul(...)` to
+# resolve -- see vani-compiler's docs/kosh_namespacing_design.md,
+# Phase 3/6). Migrating vani-galois's own source is out of scope here.
+# src/crypto.vani instead consumes it the same way DhruvaOS's own
+# kernel_main.vani already does today: a direct relative `use` of its
+# source file, which still works unmodified (this is the pre-
+# namespacing mechanism vani-compiler's own `resolve_uses` keeps
+# supporting for literal `use` statements, same doc, Phase 1).
+#
+# media-encryption hook still calls out to consumer-provided extern
+# functions (see README.md) rather than vendoring a crypto suite; a
+# real AEAD implementation is a separate, optional add-on, not a hard
+# dependency of the core filesystem.

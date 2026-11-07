@@ -20,6 +20,7 @@
 // see README.md.
 
 use "./core.vani";
+use "./hardening.vani";
 use "./crypto.vani";
 use "./media_crypto.vani";
 use "./verified_io.vani";

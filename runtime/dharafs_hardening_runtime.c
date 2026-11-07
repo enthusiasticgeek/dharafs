@@ -1,0 +1,83 @@
+/* DharaFS hardening-round runtime: the scratch/state accessors backing
+ * src/ecc.vani, src/badblock.vani, src/suspect.vani, and
+ * src/checkpoint.vani -- ported from DhruvaOS's own boot/dharafs_ecc_
+ * state.S, boot/dharafs_suspect_state.S, boot/dharafs_wear_state.S, and
+ * the write-cursor/checkpoint fields of boot/dharafs_state.S. Every one
+ * of these is a pure mechanical one-liner (load/store, no branch/loop),
+ * matching runtime/dharafs_runtime.c's own convention exactly -- see
+ * that file's own header comment for what this package expects a real
+ * consumer to provide instead (block I/O, allocator, logging).
+ */
+#include <stdint.h>
+#include <string.h>
+
+/* ---- ECC: one-sector RAM cache + the one-shot skip-protect flag. */
+
+static uint32_t g_ecc_cache_sector_num = 0;
+static uint32_t g_ecc_cache_dirty = 0;
+static int64_t g_ecc_cache_buf[512 / 8];
+static uint32_t g_ecc_skip_next_protect = 0;
+
+uint32_t dharafs_ecc_cache_get_sector_num(void) { return g_ecc_cache_sector_num; }
+uint32_t dharafs_ecc_cache_set_sector_num(uint32_t v) { g_ecc_cache_sector_num = v; return 0; }
+uint32_t dharafs_ecc_cache_get_dirty(void) { return g_ecc_cache_dirty; }
+uint32_t dharafs_ecc_cache_set_dirty(uint32_t v) { g_ecc_cache_dirty = v; return 0; }
+int64_t *dharafs_ecc_cache_buf_get(void) { return g_ecc_cache_buf; }
+
+uint32_t dharafs_ecc_skip_next_protect_set(uint32_t v) { g_ecc_skip_next_protect = v; return 0; }
+uint32_t dharafs_ecc_skip_next_protect_get_and_clear(void) {
+    uint32_t v = g_ecc_skip_next_protect;
+    g_ecc_skip_next_protect = 0;
+    return v;
+}
+
+/* ---- Bad-block bitmap: 256-byte RAM buffer (2048 bits, one per
+ * block of this package's own log region) + dirty/generation/pool-
+ * slot bookkeeping for its N-way rotating pool. */
+
+static int64_t g_badblock_bitmap_buf[256 / 8];
+static uint32_t g_badblock_bitmap_dirty = 0;
+static uint32_t g_badblock_bitmap_last_generation = 0;
+static uint32_t g_badblock_bitmap_last_pool_slot = 0;
+
+int64_t *dharafs_badblock_bitmap_buf_get(void) { return g_badblock_bitmap_buf; }
+uint32_t dharafs_badblock_bitmap_dirty_get(void) { return g_badblock_bitmap_dirty; }
+uint32_t dharafs_badblock_bitmap_dirty_set(uint32_t v) { g_badblock_bitmap_dirty = v; return 0; }
+uint32_t dharafs_badblock_bitmap_last_generation_get(void) { return g_badblock_bitmap_last_generation; }
+uint32_t dharafs_badblock_bitmap_last_generation_set(uint32_t v) { g_badblock_bitmap_last_generation = v; return 0; }
+uint32_t dharafs_badblock_bitmap_last_pool_slot_get(void) { return g_badblock_bitmap_last_pool_slot; }
+uint32_t dharafs_badblock_bitmap_last_pool_slot_set(uint32_t v) { g_badblock_bitmap_last_pool_slot = v; return 0; }
+
+/* ---- Suspect table: 120-entry RAM table (same sizing as DhruvaOS's
+ * own -- a policy cap, not tied to device geometry) + dirty/count/
+ * generation/pool-slot bookkeeping. */
+
+static int64_t g_suspect_buf[512 / 8];
+static uint32_t g_suspect_dirty = 0;
+static uint32_t g_suspect_count = 0;
+static uint32_t g_suspect_last_generation = 0;
+static uint32_t g_suspect_last_pool_slot = 0;
+
+int64_t *dharafs_suspect_buf_get(void) { return g_suspect_buf; }
+uint32_t dharafs_suspect_dirty_get(void) { return g_suspect_dirty; }
+uint32_t dharafs_suspect_dirty_set(uint32_t v) { g_suspect_dirty = v; return 0; }
+uint32_t dharafs_suspect_count_get(void) { return g_suspect_count; }
+uint32_t dharafs_suspect_count_set(uint32_t v) { g_suspect_count = v; return 0; }
+uint32_t dharafs_suspect_last_generation_get(void) { return g_suspect_last_generation; }
+uint32_t dharafs_suspect_last_generation_set(uint32_t v) { g_suspect_last_generation = v; return 0; }
+uint32_t dharafs_suspect_last_pool_slot_get(void) { return g_suspect_last_pool_slot; }
+uint32_t dharafs_suspect_last_pool_slot_set(uint32_t v) { g_suspect_last_pool_slot = v; return 0; }
+
+/* ---- Checkpoint + write-cursor: one shared 512-byte scratch buffer
+ * (see src/checkpoint.vani's own header comment for why sharing it is
+ * safe) plus write-cursor's own RAM-cached generation/pool-slot. */
+
+static int64_t g_checkpoint_buf[512 / 8];
+static uint32_t g_write_cursor_last_generation = 0;
+static uint32_t g_write_cursor_last_slot = 0;
+
+int64_t *dharafs_checkpoint_buf_get(void) { return g_checkpoint_buf; }
+uint32_t dharafs_write_cursor_last_generation_get(void) { return g_write_cursor_last_generation; }
+uint32_t dharafs_write_cursor_last_generation_set(uint32_t v) { g_write_cursor_last_generation = v; return 0; }
+uint32_t dharafs_write_cursor_last_slot_get(void) { return g_write_cursor_last_slot; }
+uint32_t dharafs_write_cursor_last_slot_set(uint32_t v) { g_write_cursor_last_slot = v; return 0; }

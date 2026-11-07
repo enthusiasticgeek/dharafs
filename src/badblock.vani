@@ -1,0 +1,158 @@
+// Hardening round: persisted bad-block bitmap, ported from DhruvaOS's
+// own kernel_main.vani (dharafs_badblock_* family). DhruvaOS's own
+// bitmap covers ~8192 blocks (1024 bytes), which doesn't fit in one
+// 512-byte record and has to split into two halves, each with its own
+// rotating pool. This package's own log region is only 2048 blocks
+// (256 bytes of bitmap data) -- comfortably fits in ONE 512-byte
+// record, so this port deliberately drops the half-split: a single
+// N-way rotating pool covers the whole bitmap. Simpler, and faithful
+// to the same "why split at all" question DhruvaOS's own split only
+// ever answered with "doesn't fit otherwise."
+
+// RAM state (runtime/dharafs_hardening_runtime.c): the 256-byte
+// bitmap buffer plus dirty/generation/pool-slot bookkeeping.
+extern "C" fn dharafs_badblock_bitmap_buf_get() -> mut ref i64;
+extern "C" fn dharafs_badblock_bitmap_dirty_get() -> u32;
+extern "C" fn dharafs_badblock_bitmap_dirty_set(v: u32) -> u32;
+extern "C" fn dharafs_badblock_bitmap_last_generation_get() -> u32;
+extern "C" fn dharafs_badblock_bitmap_last_generation_set(v: u32) -> u32;
+extern "C" fn dharafs_badblock_bitmap_last_pool_slot_get() -> u32;
+extern "C" fn dharafs_badblock_bitmap_last_pool_slot_set(v: u32) -> u32;
+
+// 8-way rotating pool, in the hardening round's own new metadata
+// region (see README.md for the full layout) -- no backward-
+// compatibility constraint to a pre-existing fixed block the way
+// DhruvaOS's own slots 0/1 have, since this is a brand-new package.
+fn dharafs_badblock_bitmap_pool_size() -> i64 { return 8; }
+fn dharafs_badblock_bitmap_block_at(pool_idx: i64) -> i64 {
+  return 4400 + pool_idx;
+}
+
+// [0:4) checksum, [4:260) bitmap data (256 bytes = 2048 bits, one per
+// block of this package's own log region), [260:264) generation,
+// [264:512) unused.
+fn dharafs_badblock_bitmap_data_bytes() -> u32 { return 256 as u32; }
+fn dharafs_badblock_bitmap_generation_offset() -> u32 { return 260 as u32; }
+
+// Loads the RAM bitmap (runtime/dharafs_hardening_runtime.c) from
+// whichever pool slot is CRC-valid with the highest generation.
+// Checksum-invalid or unreadable: zero the bitmap rather than trust
+// garbage -- "not known bad" is always the safe default; the worst
+// case is re-discovering a real bad block later, never silently
+// trusting one.
+fn dharafs_badblock_bitmap_load() -> i64 {
+  let ram: mut ref i64 = dharafs_badblock_bitmap_buf_get();
+  let sd_scratch: mut ref i64 = dharafs_alloc_bytes(512);
+  let best_valid: i64 = 0;
+  let best_generation: u32 = 0 as u32;
+  let best_pool_slot: i64 = 0;
+  let p: i64 = 0;
+  while p < dharafs_badblock_bitmap_pool_size() {
+    let blk: i64 = dharafs_badblock_bitmap_block_at(p);
+    // Bare single-attempt read per pool slot -- see src/ecc.vani's own
+    // dharafs_block_read_once_with_ecc header comment for why retrying
+    // a single slot of an already-redundant N-way pool is pure waste.
+    let rd_status: i64 = dharafs_block_read_once_with_ecc(blk, sd_scratch);
+    if rd_status == 0 {
+      let stored: u32 = buf_read_u32(sd_scratch, 0 as u32);
+      let computed: u32 = buf_checksum(sd_scratch, 4 as u32, 508 as u32);
+      if stored == computed {
+        let gen: u32 = buf_read_u32(sd_scratch, dharafs_badblock_bitmap_generation_offset());
+        if (best_valid == 0) || (gen > best_generation) {
+          let _ = buf_copy_bytes(ram, 0 as u32, sd_scratch, 4 as u32, dharafs_badblock_bitmap_data_bytes());
+          best_generation = gen;
+          best_pool_slot = p;
+          best_valid = 1;
+        }
+      }
+    }
+    p = p + 1;
+  }
+  if best_valid == 0 {
+    let i: i64 = 0;
+    while i < (dharafs_badblock_bitmap_data_bytes() as i64) {
+      let _ = buf_write_byte(ram, i as u32, 0 as u32);
+      i = i + 1;
+    }
+  }
+  let _ = dharafs_badblock_bitmap_last_generation_set(best_generation);
+  let _ = dharafs_badblock_bitmap_last_pool_slot_set(best_pool_slot as u32);
+  let _ = dharafs_badblock_bitmap_dirty_set(0 as u32);
+  return 0;
+}
+
+// Writes the RAM bitmap to ONE rotating pool slot, but only if
+// something actually changed since the last load/persist (avoids
+// paying a real write for every single newly-classified block during
+// a scan that might classify many at once).
+fn dharafs_badblock_bitmap_persist() -> i64 {
+  if dharafs_badblock_bitmap_dirty_get() == (0 as u32) {
+    return 0;
+  }
+  let ram: mut ref i64 = dharafs_badblock_bitmap_buf_get();
+  let sd_scratch: mut ref i64 = dharafs_alloc_bytes(512);
+  let i: i64 = 0;
+  while i < 512 {
+    let _ = buf_write_byte(sd_scratch, i as u32, 0 as u32);
+    i = i + 1;
+  }
+  let _ = buf_copy_bytes(sd_scratch, 4 as u32, ram, 0 as u32, dharafs_badblock_bitmap_data_bytes());
+  let next_gen: u32 = dharafs_badblock_bitmap_last_generation_get() + (1 as u32);
+  let next_pool_slot: i64 = (dharafs_badblock_bitmap_last_pool_slot_get() as i64 + 1) % dharafs_badblock_bitmap_pool_size();
+  let _ = buf_write_u32(sd_scratch, dharafs_badblock_bitmap_generation_offset(), next_gen);
+  let computed: u32 = buf_checksum(sd_scratch, 4 as u32, 508 as u32);
+  let _ = buf_write_u32(sd_scratch, 0 as u32, computed);
+  // CRC32 already detects a torn write, so the real BCH encode
+  // protects nothing a crash could ever make matter -- same reasoning
+  // (and same fix) as DhruvaOS's own checkpoint/write-cursor writes.
+  let _ = dharafs_ecc_skip_next_protect_set(1 as u32);
+  let _ = dharafs_block_write_raw(dharafs_badblock_bitmap_block_at(next_pool_slot), sd_scratch);
+  let _ = dharafs_badblock_bitmap_last_generation_set(next_gen);
+  let _ = dharafs_badblock_bitmap_last_pool_slot_set(next_pool_slot as u32);
+  let _ = dharafs_badblock_bitmap_dirty_set(0 as u32);
+  return 0;
+}
+
+fn dharafs_badblock_is_marked(blk: i64) -> i64 {
+  if (blk < 0) || (blk >= 2048) {
+    return 0;
+  }
+  let ram: mut ref i64 = dharafs_badblock_bitmap_buf_get();
+  let byte_idx: u32 = (blk / 8) as u32;
+  let bit_idx: u32 = (blk % 8) as u32;
+  let b: u32 = buf_read_byte(ram, byte_idx);
+  return if (b & ((1 as u32) << bit_idx)) != (0 as u32) { 1 } else { 0 };
+}
+
+fn dharafs_badblock_mark(blk: i64) -> i64 {
+  if (blk < 0) || (blk >= 2048) {
+    return 0;
+  }
+  let ram: mut ref i64 = dharafs_badblock_bitmap_buf_get();
+  let byte_idx: u32 = (blk / 8) as u32;
+  let bit_idx: u32 = (blk % 8) as u32;
+  let b: u32 = buf_read_byte(ram, byte_idx);
+  let bit: u32 = (1 as u32) << bit_idx;
+  if (b & bit) == (0 as u32) {
+    let _ = buf_write_byte(ram, byte_idx, b | bit);
+    let _ = dharafs_badblock_bitmap_dirty_set(1 as u32);
+  }
+  return 0;
+}
+
+fn dharafs_badblock_clear(blk: i64) -> i64 {
+  if (blk < 0) || (blk >= 2048) {
+    return 0;
+  }
+  let ram: mut ref i64 = dharafs_badblock_bitmap_buf_get();
+  let byte_idx: u32 = (blk / 8) as u32;
+  let bit_idx: u32 = (blk % 8) as u32;
+  let b: u32 = buf_read_byte(ram, byte_idx);
+  let bit: u32 = (1 as u32) << bit_idx;
+  if (b & bit) != (0 as u32) {
+    let _ = buf_write_byte(ram, byte_idx, b ^ bit);
+    let _ = dharafs_badblock_bitmap_dirty_set(1 as u32);
+    let _ = dharafs_badblock_bitmap_persist();
+  }
+  return 0;
+}

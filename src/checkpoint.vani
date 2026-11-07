@@ -1,0 +1,297 @@
+// Hardening round: three-tier boot recovery records, ported from
+// DhruvaOS's own kernel_main.vani (DharaFsCheckpoint/DharaFsWriteCursor
+// families). Tier 1 (checkpoint): a clean-shutdown snapshot of
+// log_start/log_end/next_seq a consumer's own shutdown path can write,
+// letting the NEXT boot skip scanning entirely if nothing changed
+// since. Tier 2 (write-cursor): a small, frequently-updated hint
+// written after every real append, letting an unclean exit's own
+// recovery establish the true next_block/next_seq via a short,
+// bounded forward scan instead of a full exhaustive one. See
+// src/core.vani's own dharafs_init for how these two combine with
+// Tier 3 (src/recovery.vani's background scan).
+//
+// Both records use little-endian fields and DhruvaOS's own kernelslot_
+// crc32 algorithm (now src/core.vani's buf_crc32, backed by the real
+// vani-crc `[deps]` dependency) -- byte-for-byte compatible with a
+// record DhruvaOS's own in-tree DharaFS might have written, not a
+// fresh format.
+
+// RAM state (runtime/dharafs_hardening_runtime.c): both records share
+// ONE 512-byte scratch buffer (by the time write-cursor's own lookup
+// ever runs, checkpoint's lookup has already fully parsed its own
+// read into a struct, so there's nothing left in the buffer worth
+// preserving -- same reuse DhruvaOS's own dharafs_write_cursor_lookup
+// documents). Write-cursor's own generation/pool-slot are separate
+// RAM-cached fields (seeded once per boot from its own lookup, bumped
+// purely in RAM on every fast persist).
+extern "C" fn dharafs_checkpoint_buf_get() -> mut ref i64;
+extern "C" fn dharafs_write_cursor_last_generation_get() -> u32;
+extern "C" fn dharafs_write_cursor_last_generation_set(v: u32) -> u32;
+extern "C" fn dharafs_write_cursor_last_slot_get() -> u32;
+extern "C" fn dharafs_write_cursor_last_slot_set(v: u32) -> u32;
+
+// 8-way rotating pool, in the hardening round's own new metadata
+// region (see README.md for the full layout).
+fn dharafs_checkpoint_pool_size() -> i64 { return 8; }
+fn dharafs_checkpoint_block_at(slot: i64) -> i64 {
+  return 4384 + slot;
+}
+
+struct DharaFsCheckpoint {
+  valid: i64,
+  chosen_slot: i64,
+  generation: u32,
+  log_start: u32,
+  log_end: u32,
+  clean_shutdown: u32,
+  next_seq: u32,
+  cursor_generation: u32,
+}
+
+fn dharafs_checkpoint_crc_valid(raw: mut ref i64) -> i64 {
+  let magic: u32 = buf_read_u32_le(raw, 0);
+  if magic != (0x44434B33 as u32) { // "DCK3"
+    return 0;
+  }
+  let crc_stored: u32 = buf_read_u32_le(raw, 28);
+  let crc_actual: u32 = buf_crc32(raw, 28);
+  if crc_actual != crc_stored {
+    return 0;
+  }
+  return 1;
+}
+
+fn dharafs_checkpoint_parse(raw: mut ref i64, chosen_slot: i64) -> DharaFsCheckpoint {
+  return DharaFsCheckpoint {
+    valid: 1,
+    chosen_slot: chosen_slot,
+    generation: buf_read_u32_le(raw, 4),
+    log_start: buf_read_u32_le(raw, 8),
+    log_end: buf_read_u32_le(raw, 12),
+    clean_shutdown: buf_read_u32_le(raw, 16),
+    next_seq: buf_read_u32_le(raw, 20),
+    cursor_generation: buf_read_u32_le(raw, 24),
+  };
+}
+
+fn dharafs_checkpoint_build(rec: ref DharaFsCheckpoint, out: mut ref i64) -> i64 {
+  let i: i64 = 0;
+  while i < 512 {
+    let _ = buf_write_byte(out, i as u32, 0 as u32);
+    i = i + 1;
+  }
+  let _ = buf_write_u32_le(out, 0, 0x44434B33 as u32); // "DCK3"
+  let _ = buf_write_u32_le(out, 4, rec.generation);
+  let _ = buf_write_u32_le(out, 8, rec.log_start);
+  let _ = buf_write_u32_le(out, 12, rec.log_end);
+  let _ = buf_write_u32_le(out, 16, rec.clean_shutdown);
+  let _ = buf_write_u32_le(out, 20, rec.next_seq);
+  let _ = buf_write_u32_le(out, 24, rec.cursor_generation);
+  let crc: u32 = buf_crc32(out, 28);
+  let _ = buf_write_u32_le(out, 28, crc);
+  return 0;
+}
+
+// Highest-valid-generation-wins tiebreak, scanned low-to-high slot
+// order (ties keep the first/lowest slot found); valid=0 if no slot
+// is CRC-valid at all -- caller must check before trusting any other
+// field.
+fn dharafs_checkpoint_lookup() -> DharaFsCheckpoint {
+  let buf: mut ref i64 = dharafs_checkpoint_buf_get();
+  let best_valid: i64 = 0;
+  let best: DharaFsCheckpoint = DharaFsCheckpoint {
+    valid: 0, chosen_slot: 0, generation: 0 as u32, log_start: 0 as u32, log_end: 0 as u32,
+    clean_shutdown: 0 as u32, next_seq: 0 as u32, cursor_generation: 0 as u32,
+  };
+  let i: i64 = 0;
+  while i < dharafs_checkpoint_pool_size() {
+    let blk: i64 = dharafs_checkpoint_block_at(i);
+    let status: i64 = dharafs_block_read_once_with_ecc(blk, buf);
+    let ok: i64 = if status == 0 { dharafs_checkpoint_crc_valid(buf) } else { 0 };
+    if ok == 1 {
+      let rec: DharaFsCheckpoint = dharafs_checkpoint_parse(buf, i);
+      if (best_valid == 0) || (rec.generation > best.generation) {
+        best = rec;
+        best_valid = 1;
+      }
+    }
+    i = i + 1;
+  }
+  return best;
+}
+
+fn dharafs_checkpoint_next_slot(rec: ref DharaFsCheckpoint) -> i64 {
+  return (rec.chosen_slot + 1) % dharafs_checkpoint_pool_size();
+}
+
+// Caller's own responsibility: only call this once a pass has proven
+// [new_log_start, log_end) is the complete, correct live state.
+fn dharafs_checkpoint_write(generation: u32, log_start: u32, log_end: u32, slot: i64, clean_shutdown: u32, next_seq: u32, cursor_generation: u32) -> i64 {
+  let block_num: i64 = dharafs_checkpoint_block_at(slot);
+  let rec: DharaFsCheckpoint = DharaFsCheckpoint {
+    valid: 1, chosen_slot: slot, generation: generation,
+    log_start: log_start, log_end: log_end, clean_shutdown: clean_shutdown,
+    next_seq: next_seq, cursor_generation: cursor_generation,
+  };
+  let buf: mut ref i64 = dharafs_checkpoint_buf_get();
+  let _ = dharafs_checkpoint_build(ref rec, buf);
+  // This record's own CRC32 already detects a torn write, so the real
+  // BCH encode protects nothing a crash could ever make matter -- see
+  // src/ecc.vani's own header comment on why rotating across N
+  // physical slots makes this matter more than a plain A/B pair ever
+  // did (every write becomes a real ECC-cache-sector flush+reload).
+  let _ = dharafs_ecc_skip_next_protect_set(1 as u32);
+  return dharafs_block_write_raw(block_num, buf);
+}
+
+// Tier 2: a small, frequently-updated hint written after every real
+// append -- same shape as the checkpoint, its own dedicated pool.
+fn dharafs_write_cursor_pool_size() -> i64 { return 8; }
+fn dharafs_write_cursor_block_at(slot: i64) -> i64 {
+  return 4392 + slot;
+}
+
+struct DharaFsWriteCursor {
+  valid: i64,
+  chosen_slot: i64,
+  generation: u32,
+  next_block: u32,
+  next_seq: u32,
+}
+
+fn dharafs_write_cursor_crc_valid(raw: mut ref i64) -> i64 {
+  let magic: u32 = buf_read_u32_le(raw, 0);
+  if magic != (0x44435552 as u32) { // "DCUR"
+    return 0;
+  }
+  let crc_stored: u32 = buf_read_u32_le(raw, 16);
+  let crc_actual: u32 = buf_crc32(raw, 16);
+  if crc_actual != crc_stored {
+    return 0;
+  }
+  return 1;
+}
+
+fn dharafs_write_cursor_parse(raw: mut ref i64, chosen_slot: i64) -> DharaFsWriteCursor {
+  return DharaFsWriteCursor {
+    valid: 1,
+    chosen_slot: chosen_slot,
+    generation: buf_read_u32_le(raw, 4),
+    next_block: buf_read_u32_le(raw, 8),
+    next_seq: buf_read_u32_le(raw, 12),
+  };
+}
+
+fn dharafs_write_cursor_lookup() -> DharaFsWriteCursor {
+  // Reuses the checkpoint's own scratch buffer -- see this file's own
+  // header comment for why that's safe.
+  let buf: mut ref i64 = dharafs_checkpoint_buf_get();
+  let best_valid: i64 = 0;
+  let best: DharaFsWriteCursor = DharaFsWriteCursor {
+    valid: 0, chosen_slot: 0, generation: 0 as u32, next_block: 0 as u32, next_seq: 0 as u32,
+  };
+  let i: i64 = 0;
+  while i < dharafs_write_cursor_pool_size() {
+    let blk: i64 = dharafs_write_cursor_block_at(i);
+    let status: i64 = dharafs_block_read_once_with_ecc(blk, buf);
+    let ok: i64 = if status == 0 { dharafs_write_cursor_crc_valid(buf) } else { 0 };
+    if ok == 1 {
+      let rec: DharaFsWriteCursor = dharafs_write_cursor_parse(buf, i);
+      if (best_valid == 0) || (rec.generation > best.generation) {
+        best = rec;
+        best_valid = 1;
+      }
+    }
+    i = i + 1;
+  }
+  return best;
+}
+
+// Called from dharafs_append_raw's own two success points (src/
+// core.vani), reusing its already-allocated scratch buffer -- the
+// real data write that just completed no longer needs that buffer's
+// content, so this costs zero new allocation, only one extra real
+// write.
+fn dharafs_write_cursor_persist(buf: mut ref i64, generation: u32, next_block: u32, next_seq: u32, block_num: i64) -> i64 {
+  let i: i64 = 0;
+  while i < 512 {
+    let _ = buf_write_byte(buf, i as u32, 0 as u32);
+    i = i + 1;
+  }
+  let _ = buf_write_u32_le(buf, 0, 0x44435552 as u32); // "DCUR"
+  let _ = buf_write_u32_le(buf, 4, generation);
+  let _ = buf_write_u32_le(buf, 8, next_block);
+  let _ = buf_write_u32_le(buf, 12, next_seq);
+  let crc: u32 = buf_crc32(buf, 16);
+  let _ = buf_write_u32_le(buf, 16, crc);
+  let _ = dharafs_ecc_skip_next_protect_set(1 as u32);
+  return dharafs_block_write_raw(block_num, buf);
+}
+
+// The actual per-append hot-path entry point: zero reads, exactly one
+// write -- generation increments and the pool slot rotates purely in
+// RAM, seeded once at boot by dharafs_write_cursor_lookup's own real
+// read. A failed write here is deliberately NOT propagated to the
+// caller as the append's own failure -- losing this hint just means
+// the next boot's Tier 2 recovery falls back to a larger forward
+// scan (or the full background scan), never incorrect behavior.
+fn dharafs_write_cursor_persist_fast(buf: mut ref i64, next_block: u32, next_seq: u32) -> i64 {
+  let next_gen: u32 = dharafs_write_cursor_last_generation_get() + (1 as u32);
+  let last_slot: i64 = dharafs_write_cursor_last_slot_get() as i64;
+  let next_slot: i64 = (last_slot + 1) % dharafs_write_cursor_pool_size();
+  let target: i64 = dharafs_write_cursor_block_at(next_slot);
+  let _ = dharafs_write_cursor_persist(buf, next_gen, next_block, next_seq, target);
+  let _ = dharafs_write_cursor_last_generation_set(next_gen);
+  let _ = dharafs_write_cursor_last_slot_set(next_slot as u32);
+  return 0;
+}
+
+fn dharafs_write_cursor_forward_scan_max_blocks() -> i64 { return 1024; }
+
+struct DharaFsForwardScanResult {
+  ok: i64,
+  next_block: u32,
+  next_seq: u32,
+}
+
+// Tier 2's own recovery step: establishes the TRUE next_block/next_seq
+// by walking FORWARD from the write-cursor hint -- safe because the
+// cursor is written strictly AFTER the real data write it accompanies
+// already succeeded, so it can only ever lag the truth, never run
+// ahead of it. Deliberately conservative: anything unexpected (an
+// unreadable block, a transaction marker, a continuation block,
+// hitting the iteration bound without finding blank space) returns
+// ok=0 rather than guess -- caller must fall back to the full
+// background scan (src/recovery.vani) in every one of those cases.
+fn dharafs_write_cursor_forward_scan(hint_next_block: u32, hint_next_seq: u32, max_blk: i64) -> DharaFsForwardScanResult {
+  let buf: mut ref i64 = dharafs_sd_scratch_get();
+  let blk: i64 = hint_next_block as i64;
+  let seq: u32 = hint_next_seq;
+  let iter: i64 = 0;
+  while iter < dharafs_write_cursor_forward_scan_max_blocks() {
+    if blk >= max_blk {
+      return DharaFsForwardScanResult { ok: 1, next_block: blk as u32, next_seq: seq };
+    }
+    let rd_status: i64 = dharafs_block_read(blk, buf);
+    if rd_status != 0 {
+      return DharaFsForwardScanResult { ok: 0, next_block: 0 as u32, next_seq: 0 as u32 };
+    }
+    let stored_checksum: u32 = buf_read_u32(buf, 0 as u32);
+    let computed_checksum: u32 = buf_checksum(buf, 4 as u32, 508 as u32);
+    let this_seq: u32 = buf_read_u32(buf, 4 as u32);
+    if (stored_checksum != computed_checksum) || (this_seq == (0 as u32)) {
+      return DharaFsForwardScanResult { ok: 1, next_block: blk as u32, next_seq: seq };
+    }
+    let this_path_len: u32 = buf_read_u32(buf, 8 as u32);
+    if (this_path_len == dharafs_tx_begin_sentinel()) || (this_path_len == (0 as u32)) || (this_path_len > (32 as u32)) {
+      return DharaFsForwardScanResult { ok: 0, next_block: 0 as u32, next_seq: 0 as u32 };
+    }
+    if this_seq >= seq {
+      seq = this_seq + (1 as u32);
+    }
+    let _ = dharafs_dirindex_upsert(buf, 12, this_path_len as i64, blk);
+    blk = blk + 1;
+    iter = iter + 1;
+  }
+  return DharaFsForwardScanResult { ok: 0, next_block: 0 as u32, next_seq: 0 as u32 };
+}
