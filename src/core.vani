@@ -1484,6 +1484,29 @@ fn dharafs_compact(buf: mut ref i64, path_buf: mut ref i64, data_buf: mut ref i6
   // stay put in that case rather than orphan it.
   if all_ok == 1 {
     let _ = dharafs_state_set_log_start(old_next_block);
+    // Hardening round: flush every hardening-round side table that
+    // might be dirty from this pass (a carry-forward's own badblock_
+    // clear/write_cursor_persist_fast calls above may have dirtied
+    // them), then write a fresh (not clean -- this is a compaction
+    // pass, not a shutdown) checkpoint reflecting the now-advanced
+    // log_start. This is what lets the NEXT boot take the Tier 1/
+    // Tier 2 fast path instead of a full scan.
+    //
+    // Scoping note: this port does NOT include DhruvaOS's later NAND-
+    // FTL-integrated erase-based reclamation (a separate, legitimately
+    // bigger round in DhruvaOS's own history) -- this function still
+    // reclaims LOGICAL visibility only (via dirindex/log_start), never
+    // the physical footprint, exactly as it already did before this
+    // round. Porting real erase-based reclamation is out of scope
+    // here; see the plan this round was executed against.
+    let _ = dharafs_badblock_bitmap_persist();
+    let _ = dharafs_suspect_table_persist();
+    let _ = dharafs_ecc_cache_flush();
+    let _ = dharafs_wear_cache_flush();
+    let ckpt_lookup: DharaFsCheckpoint = dharafs_checkpoint_lookup();
+    let ckpt_slot: i64 = if ckpt_lookup.valid == 1 { dharafs_checkpoint_next_slot(ref ckpt_lookup) } else { 0 };
+    let ckpt_gen: u32 = if ckpt_lookup.valid == 1 { ckpt_lookup.generation + (1 as u32) } else { 1 as u32 };
+    let _ = dharafs_checkpoint_write(ckpt_gen, old_next_block, dharafs_state_get_next_block(), ckpt_slot, 0 as u32, dharafs_state_get_next_seq(), dharafs_write_cursor_last_generation_get());
   }
   return 0;
 }

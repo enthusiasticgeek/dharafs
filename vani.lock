@@ -5,3 +5,10 @@ version = 1
 [[package]]
 name = "dharafs"
 version = "0.1.0"
+
+[[package]]
+name = "crc"
+version = "0.1.0"
+source = "local"
+direct = true
+path = "../vani-crc"

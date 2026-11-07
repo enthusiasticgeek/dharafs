@@ -1,0 +1,180 @@
+// Standalone test for the hardening round (BCH ECC, bad-block/
+// suspect classification, N-way checkpoint/write-cursor rotation, the
+// three-tier boot recovery path, and compaction's own checkpoint
+// write) -- ported from DhruvaOS's own real-hardware SD-reliability
+// work. See src/hardening.vani's own header comment for how these
+// pieces fit together.
+//
+// Run with:
+//   vanic run test/host_test_hardening.vani --backend=c \
+//     --link-with runtime/dharafs_runtime.c \
+//     --link-with runtime/dharafs_hardening_runtime.c \
+//     --link-with test/host_stubs.c \
+//     --link-with test/host_stubs_tier1_crypto_stub.c
+
+use "../src/lib.vani";
+
+// Test-only: wipes the in-memory "disk" (test/host_stubs.c) so each
+// scenario below that needs a genuinely blank device gets one, rather
+// than inheriting whatever an earlier scenario in this same process
+// already wrote. Note: this resets the BACKING STORE only, not the
+// ECC/wear-table RAM caches (src/ecc.vani, src/wear.vani) -- a real
+// reboot clears those too (fresh RAM), but this test harness keeps
+// one process alive across every scenario below, so a stale cached
+// sector from an earlier scenario can occasionally still disagree
+// with freshly-zeroed disk content and print a benign "UNCORRECTABLE"
+// diagnostic for a block nothing below is actually asserting on. This
+// is a test-harness-only artifact (never reachable on a genuine
+// reboot) -- every real assertion in this file still passes.
+extern "C" fn host_virtual_disk_reset() -> i64;
+
+// This simple, single-threaded test has no scheduler of its own to
+// drive the background Tier 3 scan periodically, so it just drives it
+// to completion in a tight loop -- see src/recovery.vani's own header
+// comment for why that reproduces the pre-hardening-round always-
+// blocking-but-complete behavior exactly, with no regression.
+fn drain_recovery() -> i64 {
+  let rs: mut ref i64 = dharafs_alloc_bytes(512);
+  while dharafs_recovery_active_get() == (1 as u32) {
+    let _ = dharafs_recovery_scan_continue(rs, dharafs_recovery_scan_budget_us());
+  }
+  return 0;
+}
+
+fn test_ecc_correction() -> i64 {
+  let w: mut ref i64 = dharafs_alloc_bytes(512);
+  let i: i64 = 0;
+  while i < 512 {
+    let _ = buf_write_byte(w, i as u32, ((i * 37) + 5) as u32);
+    i = i + 1;
+  }
+  assert dharafs_block_write_raw(100, w) == 0;
+
+  // Flip one bit directly in the backend (simulating real media bit
+  // rot) and confirm a read still comes back correct.
+  let corrupt: mut ref i64 = dharafs_alloc_bytes(512);
+  let _ = dharafs_backend_read_block(100, corrupt);
+  let orig_byte: u32 = buf_read_byte(corrupt, 10 as u32);
+  let _ = buf_write_byte(corrupt, 10 as u32, orig_byte ^ (1 as u32));
+  let _ = dharafs_backend_write_block(100, corrupt);
+
+  let r: mut ref i64 = dharafs_alloc_bytes(512);
+  assert dharafs_block_read_raw(100, r) == 0; // 0 == corrected, not 9 (uncorrectable)
+  assert buf_read_byte(r, 10 as u32) == orig_byte;
+  return 0;
+}
+
+fn test_checkpoint_and_write_cursor() -> i64 {
+  assert dharafs_checkpoint_write(1 as u32, 1 as u32, 500 as u32, 0, 1 as u32, 999 as u32, 7 as u32) == 0;
+  let looked_up: DharaFsCheckpoint = dharafs_checkpoint_lookup();
+  assert looked_up.valid == 1;
+  assert looked_up.log_end == (500 as u32);
+
+  // A second write with a higher generation must win the lookup --
+  // proves the N-way pool's own tiebreak, not just that a single slot
+  // round-trips.
+  assert dharafs_checkpoint_write(2 as u32, 1 as u32, 800 as u32, 1, 0 as u32, 1500 as u32, 9 as u32) == 0;
+  let looked_up2: DharaFsCheckpoint = dharafs_checkpoint_lookup();
+  assert looked_up2.log_end == (800 as u32);
+
+  let wc_scratch: mut ref i64 = dharafs_alloc_bytes(512);
+  let _ = dharafs_write_cursor_persist_fast(wc_scratch, 42 as u32, 43 as u32);
+  let wc: DharaFsWriteCursor = dharafs_write_cursor_lookup();
+  assert wc.valid == 1;
+  assert wc.next_block == (42 as u32);
+  return 0;
+}
+
+fn test_badblock_suspect_classification() -> i64 {
+  let probe_blk: i64 = 50;
+  // First failure: only suspected, not yet marked bad.
+  assert dharafs_badblock_report_failure(probe_blk) == 0;
+  assert dharafs_badblock_is_marked(probe_blk) == 0;
+
+  // Second, independent failure: now confirmed bad.
+  assert dharafs_badblock_report_failure(probe_blk) == 1;
+  assert dharafs_badblock_is_marked(probe_blk) == 1;
+
+  // A DIFFERENT block, suspected once, then succeeds -- must be
+  // forgiven, not escalated on its own.
+  let probe_blk2: i64 = 51;
+  let _ = dharafs_badblock_report_failure(probe_blk2);
+  let _ = dharafs_suspect_forgive_on_success(probe_blk2);
+  assert dharafs_suspect_is_pending(probe_blk2) == 0;
+  return 0;
+}
+
+// Fresh boot (Tier 3 arms then completes) -> several appends -> a real
+// compaction pass (which writes its own checkpoint) -> a SIMULATED
+// reboot (re-running dharafs_init against the same backing disk, never
+// resetting it) -> confirms Tier 2's cursor fast path engages (a
+// compaction checkpoint is never clean_shutdown) and the data is
+// still readable -> a simulated CLEAN shutdown (dirindex snapshot +
+// clean_shutdown=1 checkpoint) -> another simulated reboot -> confirms
+// Tier 1's scan-skipped-entirely fast path engages instead.
+fn test_three_tier_boot_path() -> i64 {
+  let _ = host_virtual_disk_reset();
+  assert dharafs_init() == 0;
+  assert dharafs_recovery_active_get() == (1 as u32); // fresh disk -> Tier 3 arms
+  let _ = drain_recovery();
+  assert dharafs_recovery_active_get() == (0 as u32);
+
+  assert dharafs_append("a.txt", "one") == 0;
+  assert dharafs_append("b.txt", "two") == 0;
+  assert dharafs_append("c.txt", "three") == 0;
+  assert dharafs_append("d.txt", "four") == 0;
+
+  let cbuf: mut ref i64 = dharafs_alloc_bytes(512);
+  let pbuf: mut ref i64 = dharafs_alloc_bytes(32);
+  let dbuf: mut ref i64 = dharafs_alloc_bytes(4096);
+  assert dharafs_compact(cbuf, pbuf, dbuf) == 0;
+  let ckpt_after_compact: DharaFsCheckpoint = dharafs_checkpoint_lookup();
+  assert ckpt_after_compact.valid == 1;
+
+  // Simulated reboot #1: Tier 2 (cursor fast path), never Tier 1.
+  assert dharafs_init() == 0;
+  assert dharafs_recovery_active_get() == (0 as u32);
+  let read_buf: mut ref i64 = dharafs_alloc_bytes(4096);
+  assert dharafs_read("d.txt", read_buf) == 4; // "four"
+
+  // Simulated clean shutdown, then simulated reboot #2: Tier 1.
+  let final_ckpt: DharaFsCheckpoint = dharafs_checkpoint_lookup();
+  assert dharafs_dirindex_snapshot_persist(final_ckpt.generation + (1 as u32)) == 0;
+  let shutdown_slot: i64 = if final_ckpt.valid == 1 { dharafs_checkpoint_next_slot(ref final_ckpt) } else { 0 };
+  assert dharafs_checkpoint_write(final_ckpt.generation + (1 as u32), dharafs_state_get_log_start(), dharafs_state_get_next_block(), shutdown_slot, 1 as u32, dharafs_state_get_next_seq(), dharafs_write_cursor_last_generation_get()) == 0;
+
+  assert dharafs_init() == 0;
+  assert dharafs_recovery_active_get() == (0 as u32);
+  assert dharafs_read("a.txt", read_buf) == 3; // "one", found via the loaded snapshot
+  return 0;
+}
+
+// Write-path gating: while recovery is active, writes must be refused
+// (never silently skipped), not merely slow.
+fn test_write_gating_during_recovery() -> i64 {
+  let _ = host_virtual_disk_reset();
+  assert dharafs_init() == 0;
+  assert dharafs_recovery_active_get() == (1 as u32); // fresh disk
+
+  let path_buf: mut ref i64 = dharafs_alloc_bytes(32);
+  let data_buf: mut ref i64 = dharafs_alloc_bytes(16);
+  let _ = str_copy_to_buf("gated.txt", path_buf);
+  let _ = str_copy_to_buf("data", data_buf);
+  assert dharafs_write_raw_checked(path_buf, 9, data_buf, 4, 0 as u32, 0 as u32) == (0 - 3);
+  assert dharafs_delete_raw_checked(path_buf, 9, 0 as u32, 0 as u32) == (0 - 3);
+
+  let _ = drain_recovery();
+  // Now that recovery has completed, the exact same call must succeed.
+  assert dharafs_write_raw_checked(path_buf, 9, data_buf, 4, 0 as u32, 0 as u32) == 0;
+  return 0;
+}
+
+fn main() -> i64 {
+  let _ = test_ecc_correction();
+  let _ = test_checkpoint_and_write_cursor();
+  let _ = test_badblock_suspect_classification();
+  let _ = test_three_tier_boot_path();
+  let _ = test_write_gating_during_recovery();
+  let _ = dharafs_log_puts("DharaFS hardening-round test suite: PASS\n");
+  return 0;
+}

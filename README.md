@@ -63,6 +63,90 @@ record, log-structured (every write appends; nothing is ever modified in place):
 | Snapshots | `dharafs_snapshot_create`, `_delete`, `_read` — pin a sequence number and read the filesystem as of that point |
 | Transactions | Append-only semantics make every write crash-atomic: a torn write during append leaves the previous version intact, never a half-written one |
 
+## Hardening round: BCH ECC, bad-block tracking, and three-tier boot recovery
+
+Ported from Dhruva OS's own ~2 months of real-hardware SD-reliability work (two different
+real SD cards died after a few months of testing; root-caused to wear concentration on a
+handful of fixed, high-frequency-rewrite metadata blocks, not a controller bug). Unlike media
+encryption/verified I/O/the FS request queue, this is **always bundled into every entry
+point** (`src/hardening.vani`, `use`d by all six `lib*.vani` files) — not a toggleable
+feature. The reasoning matches the hashed directory index's own precedent above: every piece
+has a provably-safe fallback (ECC/bad-block tracking only ever degrade a failure into a
+plain checksum-failure error, never trust corrupted data; the checkpoint/write-cursor fast
+paths fall back to a full scan on any doubt), so it's safer to include unconditionally than
+to make optional with a real cut risk.
+
+- **Per-block BCH(t=8) ECC** (`src/ecc.vani`, via a real dependency on
+  [`vani-galois`](https://github.com/enthusiasticgeek/vani-galois)) — transparently verifies
+  and corrects up to 8 bit errors per 512-byte block on every read, hooked into
+  `dharafs_block_read_raw`/`_write_raw`. A result with more than 8 errors fails closed (never
+  returns corrupted data as if it were good).
+- **Two-tier bad-block classification** (`src/badblock.vani`, `src/suspect.vani`) — a first
+  I/O failure only *suspects* a block (most real-world SD wedges are a transient controller
+  hiccup, not permanent media damage); only a second, independently-persisted failure
+  confirms it bad. A successful access forgives a pending suspicion.
+- **Three-tier boot recovery** (`src/checkpoint.vani`, `src/recovery.vani`) — Tier 1 (a
+  clean-shutdown checkpoint + dirindex snapshot skip the scan entirely), Tier 2 (an unclean
+  exit's own write-cursor hint + a short bounded forward-scan), Tier 3 (neither fast path
+  applies: `dharafs_init()` arms a background scan state machine and returns almost
+  instantly — see "Driving the background recovery scan" below — rather than blocking on a
+  background-shaped concern on your boot path, following Dhruva OS's own RTOS-grade finding
+  that even a *bounded time budget* for an exhaustive scan isn't the right fix).
+- **NAND-FTL wear tracking** (`src/wear.vani`) — P/E-cycle counts and factory-bad status per
+  erase unit; standalone infrastructure for a future wear-leveling policy, not yet wired into
+  any write-path decision (matching Dhruva OS's own current state).
+- **N-way rotating metadata pools** — checkpoint, write-cursor, the bad-block bitmap, and the
+  suspect table each live in an 8-way rotating pool (highest-valid-generation-wins tiebreak)
+  rather than a single fixed block, spreading the wear from their own high rewrite frequency
+  across 8 physical blocks instead of concentrating it on one.
+
+### Driving the background recovery scan
+
+`dharafs_init()` never runs an exhaustive scan inline — when neither Tier 1 nor Tier 2
+applies, it arms `dharafs_recovery_active_get()`-tracked state and returns almost instantly,
+leaving `dharafs_recovery_scan_continue(scratch_buf, budget_us)` for you to drive to
+completion:
+
+```
+let scratch: mut ref i64 = dharafs_alloc_bytes(512);
+while dharafs_recovery_active_get() == (1 as u32) {
+  let _ = dharafs_recovery_scan_continue(scratch, dharafs_recovery_scan_budget_us());
+}
+```
+
+- **A consumer with a real scheduler** calls this periodically from a background task —
+  this reproduces Dhruva OS's own non-blocking-boot-path property exactly (that's the whole
+  point of this design; see `src/recovery.vani`'s own header comment for why Dhruva OS's
+  version instead drives this from a real RTOS task).
+- **A consumer with no scheduler** (like this package's own tests) can call it in a tight
+  loop immediately after `dharafs_init()` returns, as shown above — this reproduces the
+  *old*, always-blocking-but-complete behavior with zero regression.
+
+Until the scan completes, `dharafs_write_raw_checked`/`_delete_raw_checked`/
+`_rename_raw_checked`/`_chmod_checked`/`_chown_checked`/`dharafs_tx_begin_raw` all refuse with
+a new status, **`-3`** ("recovery in progress") — never silently skipped. A read of a path
+the scan hasn't reached yet also returns "not found" during this window — an honestly *wrong*
+answer for that specific path, not a slow-but-eventually-correct one, exactly like any other
+dirindex miss.
+
+### New on-disk block layout
+
+All hardening-round metadata lives immediately after the existing Tier 2 media-crypto region
+(`src/media_crypto.vani`'s own `dharafs_crypto_meta_sector_for`, blocks 4000–4127), re-scaled
+from Dhruva OS's own geometry for this package's smaller 2048-block log region:
+
+| Region | Blocks | Pool width |
+|---|---|---|
+| BCH ECC table | 4224–4351 | — (128 sectors, 16 entries/sector) |
+| NAND-FTL wear table | 4352–4383 | — (32 sectors, 64 entries/sector) |
+| Checkpoint (Tier 1) | 4384–4391 | 8-way |
+| Write-cursor (Tier 2) | 4392–4399 | 8-way |
+| Bad-block bitmap | 4400–4407 | 8-way |
+| Suspect table | 4408–4415 | 8-way |
+| Dirindex snapshot (header + 24 data blocks) | 4416–4440 | — |
+
+`test/host_stubs.c`'s own `HOST_DISK_BLOCKS` (4480) covers this with headroom.
+
 ## What this package does NOT include, on purpose
 
 - **Any bespoke crypto beyond ChaCha20-Poly1305/SHA-256/HMAC/PBKDF2** — no AES, no TLS. Those
@@ -151,14 +235,16 @@ use "dharafs/src/lib_queued.vani";    // the FS request queue only
 
 ## What you must provide
 
-Six `extern "C" fn` declarations regardless of entry point (block I/O, allocator, logging)
--- see the table below. Two more groups are conditional on which optional features your
-entry point includes:
+Eight `extern "C" fn` declarations regardless of entry point (block I/O, allocator, logging,
+plus the two hardening-round hooks below) -- see the table below. Two more groups are
+conditional on which optional features your entry point includes:
 
 | Function | Purpose |
 |---|---|
 | `dharafs_backend_read_block(block_num, buf) -> i64` | Read one 512-byte block. 0 = success. |
 | `dharafs_backend_write_block(block_num, buf) -> i64` | Write one 512-byte block. 0 = success. |
+| `dharafs_backend_read_block_once(block_num, buf) -> i64` | Read one 512-byte block, deliberately with NO retry ladder (used only by the hardening round's own N-way-pool bootstrap lookups, each of which already tolerates any one slot failing outright). If your backend has no retry logic of its own, this can simply alias `dharafs_backend_read_block`. |
+| `dharafs_backend_now_us() -> u32` | A monotonic microsecond clock, for `dharafs_recovery_scan_continue`'s own per-call time budget. `test/host_stubs.c` uses `CLOCK_MONOTONIC`; a real embedded consumer would use its own free-running hardware timer. |
 | `dharafs_alloc_bytes(n) -> mut ref i64` | Allocate `n` zeroed bytes. Never freed — this is a bump allocator by design (see `test/host_stubs.c` for a `calloc`-backed example). |
 | `dharafs_log_puts(s: Str) -> i64` | Write a string to your log sink. |
 | `dharafs_log_putc(c: i64) -> i64` | Write one character to your log sink. |
@@ -185,14 +271,23 @@ priority concept):
 
 ### Runtime files by entry point
 
+`dharafs_hardening_runtime.c` backs the always-bundled hardening round (ECC/wear/bad-block/
+suspect/checkpoint/write-cursor/recovery-scan state) and is needed by **every** entry point:
+
 | Entry point | Link these `runtime/*.c` files |
 |---|---|
-| `src/lib.vani` | `dharafs_runtime.c` |
-| `src/lib_encrypted.vani` | `dharafs_runtime.c`, `dharafs_crypto_runtime.c`, `dharafs_media_crypto_runtime.c` |
-| `src/lib_verified.vani` | `dharafs_runtime.c`, `dharafs_crypto_runtime.c`, `dharafs_verified_io_runtime.c` |
-| `src/lib_queued.vani` | `dharafs_runtime.c`, `dharafs_fsqueue_runtime.c` |
-| `src/lib_tier2.vani` | `dharafs_runtime.c`, `dharafs_crypto_runtime.c`, `dharafs_media_crypto_runtime.c`, `dharafs_verified_io_runtime.c` |
-| `src/lib_tier3.vani` | all five `runtime/*.c` files above |
+| `src/lib.vani` | `dharafs_runtime.c`, `dharafs_hardening_runtime.c` |
+| `src/lib_encrypted.vani` | `dharafs_runtime.c`, `dharafs_hardening_runtime.c`, `dharafs_crypto_runtime.c`, `dharafs_media_crypto_runtime.c` |
+| `src/lib_verified.vani` | `dharafs_runtime.c`, `dharafs_hardening_runtime.c`, `dharafs_crypto_runtime.c`, `dharafs_verified_io_runtime.c` |
+| `src/lib_queued.vani` | `dharafs_runtime.c`, `dharafs_hardening_runtime.c`, `dharafs_fsqueue_runtime.c` |
+| `src/lib_tier2.vani` | `dharafs_runtime.c`, `dharafs_hardening_runtime.c`, `dharafs_crypto_runtime.c`, `dharafs_media_crypto_runtime.c`, `dharafs_verified_io_runtime.c` |
+| `src/lib_tier3.vani` | all six `runtime/*.c` files above |
+
+Also needs a real build-time dependency on [`vani-crc`](https://github.com/enthusiasticgeek/vani-crc)
+(`[deps]`, see `vani.toml`) and a direct relative `use` of
+[`vani-galois`](https://github.com/enthusiasticgeek/vani-galois)'s `src/lib.vani` (not a
+`[deps]` entry -- see `vani.toml`'s own comment for why) -- both must sit as sibling
+directories (`../vani-crc`, `../vani-galois`) next to this package's own checkout.
 
 Plus your own consumer-provided functions for whichever conditional groups above your entry
 point needs -- `test/host_stubs.c` (the six always-needed ones),
@@ -206,12 +301,24 @@ examples of each.
 # Tier 1
 vanic run test/host_test.vani --backend=c \
   --link-with runtime/dharafs_runtime.c \
+  --link-with runtime/dharafs_hardening_runtime.c \
+  --link-with test/host_stubs.c \
+  --link-with test/host_stubs_tier1_crypto_stub.c
+
+# The hardening round, in isolation (ECC correction, N-way checkpoint/
+# write-cursor rotation, bad-block/suspect classification, the full
+# three-tier boot path including a real compaction pass, and write-path
+# gating during an active background scan)
+vanic run test/host_test_hardening.vani --backend=c \
+  --link-with runtime/dharafs_runtime.c \
+  --link-with runtime/dharafs_hardening_runtime.c \
   --link-with test/host_stubs.c \
   --link-with test/host_stubs_tier1_crypto_stub.c
 
 # Tier 2 (media encryption + verified I/O)
 vanic run test/host_test_tier2.vani --backend=c \
   --link-with runtime/dharafs_runtime.c \
+  --link-with runtime/dharafs_hardening_runtime.c \
   --link-with runtime/dharafs_crypto_runtime.c \
   --link-with runtime/dharafs_media_crypto_runtime.c \
   --link-with runtime/dharafs_verified_io_runtime.c \
@@ -220,15 +327,17 @@ vanic run test/host_test_tier2.vani --backend=c \
 # The FS request queue, in isolation
 vanic run test/host_test_fsqueue.vani --backend=c \
   --link-with runtime/dharafs_runtime.c \
+  --link-with runtime/dharafs_hardening_runtime.c \
   --link-with runtime/dharafs_fsqueue_runtime.c \
   --link-with test/host_stubs.c \
   --link-with test/host_stubs_tier1_crypto_stub.c \
   --link-with test/host_stubs_scheduler_stub.c
 
 # Tier 3 (everything together -- a composition smoke test, not a
-# re-verification of each feature; see the two suites above for that)
+# re-verification of each feature; see the suites above for that)
 vanic run test/host_test_tier3.vani --backend=c \
   --link-with runtime/dharafs_runtime.c \
+  --link-with runtime/dharafs_hardening_runtime.c \
   --link-with runtime/dharafs_crypto_runtime.c \
   --link-with runtime/dharafs_media_crypto_runtime.c \
   --link-with runtime/dharafs_verified_io_runtime.c \
@@ -254,7 +363,17 @@ fixed stub. `test/host_test_tier3.vani` confirms all three additions link and ru
 with zero conflict, including one real cross-feature check: a write dispatched through the
 queue is transparently encrypted at rest, exactly like a direct `dharafs_append` call.
 
-All four suites have zero dependency on any Dhruva OS kernel code, and all four have been
+`test/host_test_hardening.vani` covers: real BCH ECC correction (an injected single-bit
+error on the backing store, corrected transparently on read); the N-way checkpoint and
+write-cursor pools' own generation tiebreak; two-tier bad-block classification (a first
+failure only suspects, a second confirms, a success in between forgives); the full
+three-tier boot path end to end (a fresh device arms and completes the background Tier 3
+scan, a real compaction pass writes its own checkpoint, a simulated reboot against the same
+backing store engages Tier 2's cursor fast path, and a simulated clean shutdown engages Tier
+1's scan-skipped-entirely fast path); and write-path gating (every write-shaped call refused
+with `-3` while recovery is active, succeeding immediately once it completes).
+
+All five suites have zero dependency on any Dhruva OS kernel code, and all five have been
 verified clean under AddressSanitizer/UndefinedBehaviorSanitizer (the only sanitizer findings
 are expected one-time startup allocations from the bump allocator, not leaks in a repeated
 code path — see `test/host_stubs.c`'s own comment).

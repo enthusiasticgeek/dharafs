@@ -54,8 +54,9 @@ int64_t dharafs_backend_write_block(int64_t block_num, int64_t *buf) {
     return 0;
 }
 
-void host_virtual_disk_reset(void) {
+int64_t host_virtual_disk_reset(void) {
     memset(g_virtual_disk, 0, sizeof(g_virtual_disk));
+    return 0;
 }
 
 /* Bootstrap-only sibling of dharafs_backend_read_block (see
