@@ -169,8 +169,44 @@ fn test_write_gating_during_recovery() -> i64 {
   return 0;
 }
 
+// 2026-11-26: a block REWRITTEN after its old parity already reached
+// the disk, followed by a crash before the parity cache was flushed,
+// must still read back correctly. With the former write-back parity
+// cache this failed: the disk held the NEW data next to the OLD
+// content's still-valid ("DECC") parity entry, so intact data decoded
+// as UNCORRECTABLE (9) -- seen on real hardware as runs of
+// uncorrectable blocks at the log tail after an unclean reset, which
+// the bad-block classifier then escalated to permanent bad marks.
+fn test_ecc_parity_survives_crash() -> i64 {
+  let a: mut ref i64 = dharafs_alloc_bytes(512);
+  let b: mut ref i64 = dharafs_alloc_bytes(512);
+  let i: i64 = 0;
+  while i < 512 {
+    let _ = buf_write_byte(a, i as u32, ((i * 13) + 1) as u32);
+    let _ = buf_write_byte(b, i as u32, ((i * 29) + 7) as u32);
+    i = i + 1;
+  }
+  assert dharafs_block_write_raw(200, a) == 0;
+  // Old content's parity reaches the disk (e.g. an earlier compaction
+  // pass flushed it).
+  let _ = dharafs_ecc_cache_flush();
+  // Rewrite, then crash: RAM cache gone without any flush.
+  assert dharafs_block_write_raw(200, b) == 0;
+  let _ = dharafs_ecc_cache_set_sector_num(0 as u32);
+  let _ = dharafs_ecc_cache_set_dirty(0 as u32);
+  let r: mut ref i64 = dharafs_alloc_bytes(512);
+  assert dharafs_block_read_raw(200, r) == 0;
+  i = 0;
+  while i < 512 {
+    assert buf_read_byte(r, i as u32) == buf_read_byte(b, i as u32);
+    i = i + 1;
+  }
+  return 0;
+}
+
 fn main() -> i64 {
   let _ = test_ecc_correction();
+  let _ = test_ecc_parity_survives_crash();
   let _ = test_checkpoint_and_write_cursor();
   let _ = test_badblock_suspect_classification();
   let _ = test_three_tier_boot_path();

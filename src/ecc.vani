@@ -117,17 +117,29 @@ fn dharafs_ecc_cache_ensure(sector_num: i64) -> i64 {
   return 0;
 }
 
-// Flushes the currently-cached sector if dirty. A consumer with a
-// scheduler of its own should call this at well-known points
-// (equivalent to DhruvaOS's own compaction-completion/shutdown/reboot
-// call sites) -- a crash before this runs only means blocks sharing
-// the still-dirty sector can't be CORRECTED if later found corrupted
-// (falls back to plain checksum-failure behavior), never that wrong
-// data is trusted.
+// Flushes the currently-cached sector if dirty. Returns 0 on success
+// (or nothing to do), the backend's error otherwise -- the cache stays
+// dirty on failure so the next flush retries instead of silently
+// dropping the parity update.
+//
+// BUG FIXED 2026-11-26: this used to be called only at well-known
+// points (compaction completion/shutdown/reboot), on the reasoning
+// that a crash before it ran "only means blocks sharing the still-
+// dirty sector can't be CORRECTED ... never that wrong data is
+// trusted". That holds for a block that never had parity, but not for
+// one REWRITTEN after its previous content's parity reached the disk:
+// the disk then holds new data next to the old content's still-valid
+// ("DECC") entry, and the intact new data decodes as UNCORRECTABLE --
+// correct data REJECTED, and on DhruvaOS escalated to a permanent bad-
+// block mark. dharafs_ecc_protect_on_write now writes through (calls
+// this on every protected write); see test_ecc_parity_survives_crash.
 fn dharafs_ecc_cache_flush() -> i64 {
   let cur: u32 = dharafs_ecc_cache_get_sector_num();
   if (cur != (0 as u32)) && (dharafs_ecc_cache_get_dirty() == (1 as u32)) {
-    let _ = dharafs_backend_write_block(cur as i64, dharafs_ecc_cache_buf_get());
+    let wst: i64 = dharafs_backend_write_block(cur as i64, dharafs_ecc_cache_buf_get());
+    if wst != 0 {
+      return wst;
+    }
     let _ = dharafs_ecc_cache_set_dirty(0 as u32);
   }
   return 0;
@@ -150,7 +162,7 @@ fn dharafs_ecc_protect_on_write(block_num: i64, buf: mut ref i64, skip_protect: 
     let off: i64 = dharafs_ecc_table_offset_for(block_num);
     let _ = buf_write_u32_be(cache_buf, off, 0 as u32);
     let _ = dharafs_ecc_cache_set_dirty(1 as u32);
-    return 0;
+    return dharafs_ecc_cache_flush(); // write-through, see dharafs_ecc_cache_flush
   }
   let plain: [u8; 512] = [0 as u8; 512];
   let i: i64 = 0;
@@ -177,7 +189,7 @@ fn dharafs_ecc_protect_on_write(block_num: i64, buf: mut ref i64, skip_protect: 
     pi = pi + 1;
   }
   let _ = dharafs_ecc_cache_set_dirty(1 as u32);
-  return 0;
+  return dharafs_ecc_cache_flush(); // write-through, see dharafs_ecc_cache_flush
 }
 
 // Verifies this block against its stored ECC parity, correcting it in
