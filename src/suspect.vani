@@ -25,16 +25,25 @@ extern "C" fn dharafs_suspect_last_generation_set(v: u32) -> u32;
 extern "C" fn dharafs_suspect_last_pool_slot_get() -> u32;
 extern "C" fn dharafs_suspect_last_pool_slot_set(v: u32) -> u32;
 
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_suspect_max_entries() -> i64 { return 120; }
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_suspect_pool_size() -> i64 { return 8; }
+#[bounded_stack(bytes = 48)]
+#[wcet(cycles = 12)]
 fn dharafs_suspect_table_block_at(pool_idx: i64) -> i64 {
   return 4408 + pool_idx;
 }
 // 120 entries * 4 bytes = 480 bytes of data start at offset 4, ending
 // at offset 484 -- generation sits right after, in the already-
 // checksummed [4,512) region's own unused tail.
+#[bounded_stack(bytes = 36)]
+#[wcet(cycles = 7)]
 fn dharafs_suspect_table_generation_offset() -> u32 { return 484 as u32; }
 
+#[bounded_stack(bytes = 124)]
 fn dharafs_suspect_find_slot(blk: i64) -> i64 {
   let buf: mut ref i64 = dharafs_suspect_buf_get();
   let i: i64 = 0;
@@ -53,6 +62,8 @@ fn dharafs_suspect_find_slot(blk: i64) -> i64 {
 // forgive_on_success below), so the zero-suspects case must never pay
 // the 120-entry linear scan dharafs_suspect_find_slot would otherwise
 // cost on every single access.
+#[bounded_stack(bytes = 180)]
+#[wcet(cycles = 30)]
 fn dharafs_suspect_is_pending(blk: i64) -> i64 {
   if dharafs_suspect_count_get() == (0 as u32) {
     return 0;
@@ -63,6 +74,7 @@ fn dharafs_suspect_is_pending(blk: i64) -> i64 {
 // Returns 0 on success, -1 if the table is already full (every slot
 // occupied by a DIFFERENT block) -- caller must escalate immediately
 // in that case rather than silently lose tracking of a real failure.
+#[bounded_stack(bytes = 216)]
 fn dharafs_suspect_add(blk: i64) -> i64 {
   if dharafs_suspect_find_slot(blk) >= 0 {
     return 0;
@@ -82,6 +94,7 @@ fn dharafs_suspect_add(blk: i64) -> i64 {
   return 0 - 1;
 }
 
+#[bounded_stack(bytes = 200)]
 fn dharafs_suspect_remove(blk: i64) -> i64 {
   let slot: i64 = dharafs_suspect_find_slot(blk);
   if slot < 0 {
@@ -99,6 +112,7 @@ fn dharafs_suspect_remove(blk: i64) -> i64 {
 
 // The real policy entry point: call this (not dharafs_badblock_mark
 // directly) from a genuine, confirmed I/O failure.
+#[bounded_stack(bytes = 288)]
 fn dharafs_badblock_report_failure(blk: i64) -> i64 {
   if dharafs_suspect_is_pending(blk) == 1 {
     let _ = dharafs_suspect_remove(blk);
@@ -117,6 +131,7 @@ fn dharafs_badblock_report_failure(blk: i64) -> i64 {
 // not marked bad" precedent: a suspect block that's since been
 // accessed successfully is forgiven rather than left to sit in the
 // suspect table until a second failure that may never actually come.
+#[bounded_stack(bytes = 248)]
 fn dharafs_suspect_forgive_on_success(blk: i64) -> i64 {
   if dharafs_suspect_is_pending(blk) == 1 {
     let _ = dharafs_suspect_remove(blk);
@@ -124,6 +139,7 @@ fn dharafs_suspect_forgive_on_success(blk: i64) -> i64 {
   return 0;
 }
 
+#[bounded_stack(bytes = 2260)]
 fn dharafs_suspect_table_load() -> i64 {
   let buf: mut ref i64 = dharafs_suspect_buf_get();
   let sd_scratch: mut ref i64 = dharafs_alloc_bytes(512);
@@ -178,6 +194,7 @@ fn dharafs_suspect_table_load() -> i64 {
   return 0;
 }
 
+#[bounded_stack(bytes = 1149)]
 fn dharafs_suspect_table_persist() -> i64 {
   if dharafs_suspect_dirty_get() == (0 as u32) {
     return 0;

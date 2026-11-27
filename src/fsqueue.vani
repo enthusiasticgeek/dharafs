@@ -75,10 +75,17 @@ extern "C" fn fsqueue_set_path_byte(combined_index: u32, value: u32) -> i64;
 extern "C" fn fsqueue_get_data_byte(combined_index: u32) -> i64;
 extern "C" fn fsqueue_set_data_byte(combined_index: u32, value: u32) -> i64;
 
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn fsqueue_max_slots() -> i64 { return 8; }
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn fsqueue_max_data_bytes() -> i64 { return 448; } // must match dharafs_block_payload_cap()
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn fsqueue_max_path_bytes() -> i64 { return 32; }
 
+#[bounded_stack(bytes = 96)]
 fn dharafs_queue_reset() -> i64 {
   let i: i64 = 0;
   while i < fsqueue_max_slots() {
@@ -89,6 +96,7 @@ fn dharafs_queue_reset() -> i64 {
   return 0;
 }
 
+#[bounded_stack(bytes = 104)]
 fn dharafs_queue_find_free_slot() -> i64 {
   let i: i64 = 0;
   while i < fsqueue_max_slots() {
@@ -108,6 +116,7 @@ fn dharafs_queue_find_free_slot() -> i64 {
 // dropped for the caller -- -1 tells them to fall back to calling
 // dharafs_append_raw directly, exactly what every existing call site
 // still does.
+#[bounded_stack(bytes = 272)]
 fn dharafs_queue_submit_write_raw(priority: u32, task_id: u32, path_buf: mut ref i64, path_len: i64, data_buf: mut ref i64, data_len: i64, owner_uid: u32, owner_gid: u32, mode: u32) -> i64 {
   if (path_len <= 0) || (path_len > fsqueue_max_path_bytes()) {
     return 0 - 1;
@@ -149,6 +158,7 @@ fn dharafs_queue_submit_write_raw(priority: u32, task_id: u32, path_buf: mut ref
 
 // Same as dharafs_queue_submit_write_raw, but for a delete (tombstone)
 // request -- mirrors dharafs_delete_raw's own argument shape.
+#[bounded_stack(bytes = 216)]
 fn dharafs_queue_submit_delete_raw(priority: u32, task_id: u32, path_buf: mut ref i64, path_len: i64) -> i64 {
   if (path_len <= 0) || (path_len > fsqueue_max_path_bytes()) {
     return 0 - 1;
@@ -184,6 +194,7 @@ fn dharafs_queue_submit_delete_raw(priority: u32, task_id: u32, path_buf: mut re
 // so the common case shouldn't require the caller to look those up
 // itself. The one function in this file with a real scheduler
 // dependency -- see this file's own header comment.
+#[bounded_stack(bytes = 3068)]
 fn dharafs_queue_submit(path: Str, data: Str) -> i64 {
   let path_len: i64 = str_len_bytes(path);
   let data_len: i64 = str_len_bytes(data);
@@ -218,6 +229,7 @@ fn dharafs_queue_submit(path: Str, data: Str) -> i64 {
 // own scheduler convention), oldest submission (seq) breaking ties --
 // FIFO fairness among equal-priority requests rather than an
 // arbitrary/undefined tie order. -1 if the queue is empty.
+#[bounded_stack(bytes = 144)]
 fn dharafs_queue_pick_next() -> i64 {
   let best: i64 = 0 - 1;
   let best_priority: u32 = 0 as u32;
@@ -247,6 +259,7 @@ fn dharafs_queue_pick_next() -> i64 {
 // to be called repeatedly by a consumer-owned background task until
 // it returns -1 (queue drained). Returns the FS op's own result
 // (0 = success, 1 = failure) or -1 if the queue was already empty.
+#[bounded_stack(bytes = 2956)]
 fn dharafs_queue_dispatch_one() -> i64 {
   let slot: i64 = dharafs_queue_pick_next();
   if slot < 0 {
@@ -283,6 +296,7 @@ fn dharafs_queue_dispatch_one() -> i64 {
   return result;
 }
 
+#[bounded_stack(bytes = 112)]
 fn dharafs_queue_pending_count() -> i64 {
   let count: i64 = 0;
   let i: i64 = 0;

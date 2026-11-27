@@ -40,6 +40,8 @@ extern "C" fn dharafs_recovery_highest_seq_found_set(v: u32) -> u32;
 // dharafs_init uses the same value) -- shared here so the recovery
 // scan and dirindex forward-scan (src/checkpoint.vani) never need
 // their own separate copy of it.
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_log_max_blk() -> i64 { return 2048; }
 
 // Persisted snapshot of the live dirindex -- written ONLY by a
@@ -54,11 +56,23 @@ fn dharafs_log_max_blk() -> i64 { return 2048; }
 // no rescaling). Header+data live at 4416-4440, right after
 // src/suspect.vani's own pool (4408-4415) -- see README.md for the
 // full layout.
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_dirindex_snapshot_slot_bytes() -> i64 { return 44; }
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_dirindex_snapshot_slots_per_block() -> i64 { return 11; }
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_dirindex_snapshot_data_blocks() -> i64 { return 24; }
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_dirindex_snapshot_header_block() -> i64 { return 4416; }
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_dirindex_snapshot_data_base() -> i64 { return 4417; }
+#[bounded_stack(bytes = 88)]
+#[wcet(cycles = 86)]
 fn dharafs_dirindex_snapshot_block_for(slot: i64) -> i64 {
   return dharafs_dirindex_snapshot_data_base() + (slot / dharafs_dirindex_snapshot_slots_per_block());
 }
@@ -68,6 +82,7 @@ fn dharafs_dirindex_snapshot_block_for(slot: i64) -> i64 {
 // (same "only promise what actually committed" discipline
 // src/badblock.vani's own persist-before-checkpoint-write already
 // follows).
+#[bounded_stack(bytes = 1293)]
 fn dharafs_dirindex_snapshot_persist(generation: u32) -> i64 {
   let scratch: mut ref i64 = dharafs_alloc_bytes(512);
   let blk: i64 = 0;
@@ -140,6 +155,7 @@ fn dharafs_dirindex_snapshot_persist(generation: u32) -> i64 {
 // on loaded slots -- this package's own dirindex (src/core.vani) has
 // no LRU-eviction tracking (a separate, later DhruvaOS feature not in
 // scope for this round), so there's nothing to stamp.
+#[bounded_stack(bytes = 2320)]
 fn dharafs_dirindex_snapshot_load(expect_generation: u32) -> i64 {
   let header: mut ref i64 = dharafs_alloc_bytes(512);
   // Bare single-attempt reads throughout -- same bootstrap philosophy
@@ -207,12 +223,16 @@ fn dharafs_dirindex_snapshot_load(expect_generation: u32) -> i64 {
   return 1;
 }
 
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_recovery_scan_real_reads_per_call() -> i64 { return 2048; }
 
 // 200ms, matching DhruvaOS's own already-validated choice (its own
 // critical-section worst case elsewhere) -- a hard backstop against a
 // runaway loop if dharafs_backend_now_us() ever misbehaves, not the
 // real governor (that's the time budget below).
+#[bounded_stack(bytes = 36)]
+#[wcet(cycles = 7)]
 fn dharafs_recovery_scan_budget_us() -> u32 { return 200000 as u32; }
 
 // The background continuation of dharafs_init's own near-instant
@@ -228,6 +248,7 @@ fn dharafs_recovery_scan_budget_us() -> u32 { return 200000 as u32; }
 // (dharafs_badblock_is_marked) costs zero real I/O to skip, so
 // walking through a long already-classified run inside one call is
 // free and doesn't count against the budget.
+#[bounded_stack(bytes = 2800)]
 fn dharafs_recovery_scan_continue(buf: mut ref i64, budget_us: u32) -> i64 {
   if dharafs_recovery_active_get() == (0 as u32) {
     return 0;

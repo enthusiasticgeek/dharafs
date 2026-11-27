@@ -21,10 +21,20 @@ extern "C" fn dharafs_ecc_cache_buf_get() -> mut ref i64;
 extern "C" fn dharafs_ecc_skip_next_protect_set(v: u32) -> u32;
 extern "C" fn dharafs_ecc_skip_next_protect_get_and_clear() -> u32;
 
+#[bounded_stack(bytes = 36)]
+#[wcet(cycles = 7)]
 fn dharafs_ecc_param_prim_poly() -> u32 { return 0x1b as u32; }
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_ecc_param_m() -> i64 { return 13; }
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_ecc_param_t() -> i64 { return 8; }
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 11)]
 fn dharafs_ecc_param_data_bits() -> i64 { return 512 * 8; }
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_ecc_param_parity_bits() -> i64 { return 104; }
 
 // Same (deg=13, t=8) generator polynomial DhruvaOS's own dharafs_ecc_
@@ -32,6 +42,8 @@ fn dharafs_ecc_param_parity_bits() -> i64 { return 104; }
 // recipe (minimal polynomials of alpha^1..alpha^16, LCM'd together),
 // and independently re-validated by vani-galois's own test file using
 // these exact parameters.
+#[bounded_stack(bytes = 64)]
+#[wcet(cycles = 70)]
 fn dharafs_ecc_gen_poly() -> [u8; 32] {
   return [
     0x23 as u8, 0xfb as u8, 0xc4 as u8, 0xc5 as u8, 0x41 as u8, 0x87 as u8, 0x13 as u8, 0x0c as u8,
@@ -48,6 +60,8 @@ fn dharafs_ecc_gen_poly() -> [u8; 32] {
 // there's no analog of DhruvaOS's own kernel-slot exclusion to port;
 // the only exclusion needed is the ECC table's own backing blocks
 // (self-reference, below).
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_ecc_scope_end() -> i64 { return 2048; }
 
 // Hardening-round metadata base: immediately after the existing
@@ -56,9 +70,15 @@ fn dharafs_ecc_scope_end() -> i64 { return 2048; }
 // 2048-block log region) -- see README.md for the full new-region
 // layout table. 128 sectors = ceil(2048/16), same "16 packed 32-byte
 // entries per 512-byte sector" convention as DhruvaOS's own table.
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_ecc_table_base() -> i64 { return 4224; }
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_ecc_table_sector_count() -> i64 { return 128; } // ceil(2048/16)
 
+#[bounded_stack(bytes = 112)]
+#[wcet(cycles = 109)]
 fn dharafs_ecc_in_scope(block_num: i64) -> i64 {
   if block_num < 0 {
     return 0;
@@ -72,10 +92,14 @@ fn dharafs_ecc_in_scope(block_num: i64) -> i64 {
   return 1;
 }
 
+#[bounded_stack(bytes = 88)]
+#[wcet(cycles = 73)]
 fn dharafs_ecc_table_sector_for(block_num: i64) -> i64 {
   return dharafs_ecc_table_base() + (block_num / 16);
 }
 
+#[bounded_stack(bytes = 48)]
+#[wcet(cycles = 62)]
 fn dharafs_ecc_table_offset_for(block_num: i64) -> i64 {
   return (block_num % 16) * 32;
 }
@@ -95,6 +119,7 @@ fn dharafs_ecc_table_offset_for(block_num: i64) -> i64 {
 // tradeoff: a failed table read/write only degrades to "can't correct
 // this sector's blocks until next successful access," never a
 // correctness bug.
+#[bounded_stack(bytes = 124)]
 fn dharafs_ecc_cache_ensure(sector_num: i64) -> i64 {
   let cur: u32 = dharafs_ecc_cache_get_sector_num();
   if (cur as i64) == sector_num {
@@ -133,6 +158,8 @@ fn dharafs_ecc_cache_ensure(sector_num: i64) -> i64 {
 // correct data REJECTED, and on DhruvaOS escalated to a permanent bad-
 // block mark. dharafs_ecc_protect_on_write now writes through (calls
 // this on every protected write); see test_ecc_parity_survives_crash.
+#[bounded_stack(bytes = 92)]
+#[wcet(cycles = 78)]
 fn dharafs_ecc_cache_flush() -> i64 {
   let cur: u32 = dharafs_ecc_cache_get_sector_num();
   if (cur != (0 as u32)) && (dharafs_ecc_cache_get_dirty() == (1 as u32)) {
@@ -151,6 +178,7 @@ fn dharafs_ecc_cache_flush() -> i64 {
 // and-cleared by dharafs_block_write_raw itself (src/core.vani), on
 // EVERY write, unconditionally -- never left to leak into a later,
 // unrelated write.
+#[bounded_stack(bytes = 1009)]
 fn dharafs_ecc_protect_on_write(block_num: i64, buf: mut ref i64, skip_protect: u32) -> i64 {
   if dharafs_ecc_in_scope(block_num) == 0 {
     return 0;
@@ -197,6 +225,7 @@ fn dharafs_ecc_protect_on_write(block_num: i64, buf: mut ref i64, skip_protect: 
 // to check against -- a block written before ECC existed, or outside
 // this package's own scope) or 9 (uncorrectable -- never silently
 // returns corrupted bytes as if they were good).
+#[bounded_stack(bytes = 2012)]
 fn dharafs_ecc_verify_on_read(block_num: i64, buf: mut ref i64) -> i64 {
   if dharafs_ecc_in_scope(block_num) == 0 {
     return 0;
@@ -248,6 +277,8 @@ fn dharafs_ecc_verify_on_read(block_num: i64, buf: mut ref i64) -> i64 {
 // next is pure waste (and, on a backend with a real retry ladder,
 // potentially very slow -- see DhruvaOS's own history of this exact
 // bug). ECC correction is kept (it's a free, RAM-only decode).
+#[bounded_stack(bytes = 2076)]
+#[wcet(cycles = 19)]
 fn dharafs_block_read_once_with_ecc(block_num: i64, buf: mut ref i64) -> i64 {
   let result: i64 = dharafs_backend_read_block_once(block_num, buf);
   return if result == 0 { dharafs_ecc_verify_on_read(block_num, buf) } else { result };

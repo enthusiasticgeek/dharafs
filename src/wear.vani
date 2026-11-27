@@ -26,14 +26,23 @@ extern "C" fn dharafs_wear_cache_get_dirty() -> u32;
 extern "C" fn dharafs_wear_cache_set_dirty(v: u32) -> u32;
 extern "C" fn dharafs_wear_cache_buf_get() -> mut ref i64;
 
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_wear_table_base() -> i64 { return 4352; }
+#[bounded_stack(bytes = 88)]
+#[wcet(cycles = 73)]
 fn dharafs_wear_table_sector_for(erase_unit_num: i64) -> i64 { return dharafs_wear_table_base() + (erase_unit_num / 64); }
+#[bounded_stack(bytes = 48)]
+#[wcet(cycles = 62)]
 fn dharafs_wear_table_offset_for(erase_unit_num: i64) -> i64 { return (erase_unit_num % 64) * 8; }
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_wear_table_sector_count() -> i64 { return 32; } // ceil(2048/64)
 
 // Same one-sector-cache shape as src/ecc.vani's own dharafs_ecc_
 // cache_ensure/_flush, same reasoning (sparse table, mostly-sequential
 // real access pattern).
+#[bounded_stack(bytes = 2176)]
 fn dharafs_wear_cache_ensure(sector_num: i64) -> i64 {
   let cur: u32 = dharafs_wear_cache_get_sector_num();
   if (cur as i64) == sector_num {
@@ -56,6 +65,7 @@ fn dharafs_wear_cache_ensure(sector_num: i64) -> i64 {
   return 0;
 }
 
+#[bounded_stack(bytes = 1121)]
 fn dharafs_wear_cache_flush() -> i64 {
   let cur: u32 = dharafs_wear_cache_get_sector_num();
   if (cur != (0 as u32)) && (dharafs_wear_cache_get_dirty() == (1 as u32)) {
@@ -65,6 +75,7 @@ fn dharafs_wear_cache_flush() -> i64 {
   return 0;
 }
 
+#[bounded_stack(bytes = 2248)]
 fn dharafs_wear_get_cycle_count(erase_unit_num: i64) -> i64 {
   let sector_num: i64 = dharafs_wear_table_sector_for(erase_unit_num);
   let _ = dharafs_wear_cache_ensure(sector_num);
@@ -75,6 +86,7 @@ fn dharafs_wear_get_cycle_count(erase_unit_num: i64) -> i64 {
 
 // Returns the new count (not just success/failure) so a caller/self-
 // test can observe it without a separate read.
+#[bounded_stack(bytes = 2256)]
 fn dharafs_wear_increment_cycle_count(erase_unit_num: i64) -> i64 {
   let sector_num: i64 = dharafs_wear_table_sector_for(erase_unit_num);
   let _ = dharafs_wear_cache_ensure(sector_num);
@@ -87,6 +99,7 @@ fn dharafs_wear_increment_cycle_count(erase_unit_num: i64) -> i64 {
   return next as i64;
 }
 
+#[bounded_stack(bytes = 2248)]
 fn dharafs_wear_get_factory_bad(erase_unit_num: i64) -> i64 {
   let sector_num: i64 = dharafs_wear_table_sector_for(erase_unit_num);
   let _ = dharafs_wear_cache_ensure(sector_num);
@@ -95,6 +108,7 @@ fn dharafs_wear_get_factory_bad(erase_unit_num: i64) -> i64 {
   return buf_read_byte(cache_buf, (off + 4) as u32) as i64;
 }
 
+#[bounded_stack(bytes = 2252)]
 fn dharafs_wear_set_factory_bad(erase_unit_num: i64, value: u32) -> i64 {
   let sector_num: i64 = dharafs_wear_table_sector_for(erase_unit_num);
   let _ = dharafs_wear_cache_ensure(sector_num);
@@ -109,6 +123,7 @@ fn dharafs_wear_set_factory_bad(erase_unit_num: i64, value: u32) -> i64 {
 // range. Returns -1 if every unit in [start_unit, end_unit) is
 // factory-bad (or the range is empty) -- never silently picks a
 // known-bad unit.
+#[bounded_stack(bytes = 2360)]
 fn dharafs_wear_least_worn_unit_in_range(start_unit: i64, end_unit: i64) -> i64 {
   let best_unit: i64 = 0 - 1;
   let best_count: i64 = 0 - 1;

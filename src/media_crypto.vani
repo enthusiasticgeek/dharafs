@@ -63,10 +63,14 @@ extern "C" fn dharafs_crypto_meta_sector_scratch_ptr() -> mut ref i64;
 // pre-existing plaintext. This metadata is itself stored in the clear
 // (it holds no secret, only a public counter and a MAC tag) --
 // keeping it unencrypted avoids a chicken-and-egg dependency on itself.
+#[bounded_stack(bytes = 48)]
+#[wcet(cycles = 60)]
 fn dharafs_crypto_meta_sector_for(block_num: i64) -> i64 {
   return 4000 + (block_num / 16);
 }
 
+#[bounded_stack(bytes = 48)]
+#[wcet(cycles = 62)]
 fn dharafs_crypto_meta_offset_for(block_num: i64) -> i64 {
   return (block_num % 16) * 32;
 }
@@ -74,6 +78,7 @@ fn dharafs_crypto_meta_offset_for(block_num: i64) -> i64 {
 // Returns the block's current write-counter, or 0 if this block has
 // never been AEAD-protected (no entry, or a garbage/foreign sector
 // whose magic doesn't match).
+#[bounded_stack(bytes = 2176)]
 fn dharafs_crypto_meta_read_counter(block_num: i64) -> i64 {
   let sector: mut ref i64 = dharafs_crypto_meta_sector_scratch_ptr();
   let status: i64 = dharafs_block_read_raw(dharafs_crypto_meta_sector_for(block_num), sector);
@@ -91,6 +96,7 @@ fn dharafs_crypto_meta_read_counter(block_num: i64) -> i64 {
 // Reads the block's stored tag into out_tag (16 bytes). Only
 // meaningful when dharafs_crypto_meta_read_counter(block_num) != 0 --
 // callers must check that first.
+#[bounded_stack(bytes = 2188)]
 fn dharafs_crypto_meta_read_tag(block_num: i64, out_tag: mut ref i64) -> i64 {
   let sector: mut ref i64 = dharafs_crypto_meta_sector_scratch_ptr();
   let status: i64 = dharafs_block_read_raw(dharafs_crypto_meta_sector_for(block_num), sector);
@@ -111,6 +117,7 @@ fn dharafs_crypto_meta_read_tag(block_num: i64, out_tag: mut ref i64) -> i64 {
 // untouched. Zeroes the sector first on its very first use (read
 // failure) rather than writing a new entry through uninitialized
 // storage that would corrupt the other 15 slots.
+#[bounded_stack(bytes = 2212)]
 fn dharafs_crypto_meta_write_entry(block_num: i64, counter: i64, tag: mut ref i64) -> i64 {
   let sector: mut ref i64 = dharafs_crypto_meta_sector_scratch_ptr();
   let sector_num: i64 = dharafs_crypto_meta_sector_for(block_num);
@@ -139,6 +146,7 @@ fn dharafs_crypto_meta_write_entry(block_num: i64, counter: i64, tag: mut ref i6
 // decrypt_block both fail closed (see below) rather than silently
 // using an all-zero key if this was never called, so a consumer that
 // forgets this step gets a clean error, not silent data corruption.
+#[bounded_stack(bytes = 1060)]
 fn dharafs_crypto_key_init(passphrase: Str, salt: Str, iterations: i64) -> i64 {
   let pass_len: i64 = str_len_bytes(passphrase);
   let pass_buf: mut ref i64 = dharafs_crypto_scratch_ptr();
@@ -167,6 +175,7 @@ fn dharafs_crypto_key_init(passphrase: Str, salt: Str, iterations: i64) -> i64 {
 //
 // Fails closed (-2) if dharafs_crypto_key_init was never called --
 // see that function's own comment for why this check exists.
+#[bounded_stack(bytes = 2372)]
 fn dharafs_crypto_encrypt_block(block_num: i64, plaintext: mut ref i64, out_ciphertext: mut ref i64) -> i64 {
   if dharafs_crypto_key_initialized_get() == (0 as u32) {
     return 0 - 2;
@@ -211,6 +220,7 @@ fn dharafs_crypto_encrypt_block(block_num: i64, plaintext: mut ref i64, out_ciph
 // passthrough for the not-yet-encrypted portion of a disk.
 //
 // Fails closed (-2) if dharafs_crypto_key_init was never called.
+#[bounded_stack(bytes = 2396)]
 fn dharafs_crypto_decrypt_block(block_num: i64, ciphertext: mut ref i64, out_plaintext: mut ref i64) -> i64 {
   if dharafs_crypto_key_initialized_get() == (0 as u32) {
     return 0 - 2;

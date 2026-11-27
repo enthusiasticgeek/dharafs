@@ -141,11 +141,21 @@ extern "C" fn snapshot_set_name_byte(combined_index: u32, value: u32) -> i64;
 
 // Small pure constants/helpers -- zero OS dependency, included
 // directly rather than declared extern.
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dirindex_max_slots() -> i64 { return 256; }
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dirindex_max_path_bytes() -> i64 { return 32; }
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn snapshot_max_slots() -> i64 { return 8; }
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn snapshot_max_name_bytes() -> i64 { return 32; }
 
+#[bounded_stack(bytes = 108)]
+#[wcet(cycles = 120)]
 fn buf_write_u32_be(buf: mut ref i64, offset: i64, value: u32) -> i64 {
   let b0: u32 = value & (0xFF as u32);
   let b1: u32 = (value >> (8 as u32)) & (0xFF as u32);
@@ -158,6 +168,8 @@ fn buf_write_u32_be(buf: mut ref i64, offset: i64, value: u32) -> i64 {
   return 0;
 }
 
+#[bounded_stack(bytes = 100)]
+#[wcet(cycles = 94)]
 fn buf_read_u32_be(buf: mut ref i64, offset: i64) -> u32 {
   let b0: u32 = buf_read_byte(buf, offset as u32);
   let b1: u32 = buf_read_byte(buf, (offset + 1) as u32);
@@ -166,6 +178,7 @@ fn buf_read_u32_be(buf: mut ref i64, offset: i64) -> u32 {
   return (b0 << (24 as u32)) | (b1 << (16 as u32)) | (b2 << (8 as u32)) | b3;
 }
 
+#[bounded_stack(bytes = 112)]
 fn str_copy_to_buf(s: Str, out: mut ref i64) -> i64 {
   let n: i64 = str_len_bytes(s);
   let i: i64 = 0;
@@ -184,6 +197,8 @@ fn str_copy_to_buf(s: Str, out: mut ref i64) -> i64 {
 // are kept exactly as extracted rather than normalized to one, so a
 // card carrying real data written by DhruvaOS's own in-tree DharaFS
 // stays byte-compatible with this package's parse/build logic.
+#[bounded_stack(bytes = 108)]
+#[wcet(cycles = 120)]
 fn buf_write_u32_le(buf: mut ref i64, offset: i64, value: u32) -> i64 {
   let b0: u32 = value & (0xFF as u32);
   let b1: u32 = (value >> (8 as u32)) & (0xFF as u32);
@@ -196,6 +211,8 @@ fn buf_write_u32_le(buf: mut ref i64, offset: i64, value: u32) -> i64 {
   return 0;
 }
 
+#[bounded_stack(bytes = 100)]
+#[wcet(cycles = 94)]
 fn buf_read_u32_le(buf: mut ref i64, offset: i64) -> u32 {
   let b0: u32 = buf_read_byte(buf, offset as u32);
   let b1: u32 = buf_read_byte(buf, (offset + 1) as u32);
@@ -210,6 +227,7 @@ fn buf_read_u32_le(buf: mut ref i64, offset: i64) -> u32 {
 // record layouts), falling back to byte-at-a-time only for the
 // unaligned lead-in/trailing remainder. Never pass `byte_len` as a
 // bare `len` parameter name -- vani reserves that identifier.
+#[bounded_stack(bytes = 164)]
 fn buf_copy_bytes(dst: mut ref i64, dst_offset: u32, src: mut ref i64, src_offset: u32, byte_count: u32) -> i64 {
   let same_phase: i64 = if (dst_offset % (4 as u32)) == (src_offset % (4 as u32)) { 1 } else { 0 };
   let lead_bytes: u32 = if same_phase == 1 { ((4 as u32) - (dst_offset % (4 as u32))) % (4 as u32) } else { byte_count };
@@ -248,6 +266,7 @@ fn buf_copy_bytes(dst: mut ref i64, dst_offset: u32, src: mut ref i64, src_offse
 // adapter point that copies between the two shapes. Same copy-then-
 // call pattern src/ecc.vani already uses to bridge into vani-galois's
 // own `[u8; 512]`-shaped BCH functions.
+#[bounded_stack(bytes = 676)]
 fn buf_crc32(buf: mut ref i64, byte_count: i64) -> u32 {
   let tmp: [u8; 512] = [0 as u8; 512];
   let i: i64 = 0;
@@ -258,6 +277,7 @@ fn buf_crc32(buf: mut ref i64, byte_count: i64) -> u32 {
   return crc::crc32(ref tmp, byte_count);
 }
 
+#[bounded_stack(bytes = 2084)]
 fn dharafs_block_read_raw(block_num: i64, buf: mut ref i64) -> i64 {
   let status: i64 = dharafs_backend_read_block(block_num, buf);
   if status != 0 {
@@ -274,6 +294,7 @@ fn dharafs_block_read_raw(block_num: i64, buf: mut ref i64) -> i64 {
   return dharafs_ecc_verify_on_read(block_num, buf);
 }
 
+#[bounded_stack(bytes = 1077)]
 fn dharafs_block_write_raw(block_num: i64, buf: mut ref i64) -> i64 {
   // Hardening round: compute/cache BCH parity BEFORE the real write,
   // matching DhruvaOS's own placement ("before any hardware register
@@ -294,6 +315,7 @@ fn dharafs_block_write_raw(block_num: i64, buf: mut ref i64) -> i64 {
   return status;
 }
 
+#[bounded_stack(bytes = 2484)]
 fn dharafs_block_read(block_num: i64, buf: mut ref i64) -> i64 {
   if dharafs_crypto_get_enabled() == (1 as u32) {
     let scratch: mut ref i64 = dharafs_crypto_scratch_ptr();
@@ -306,6 +328,7 @@ fn dharafs_block_read(block_num: i64, buf: mut ref i64) -> i64 {
   return dharafs_block_read_raw(block_num, buf);
 }
 
+#[bounded_stack(bytes = 2444)]
 fn dharafs_block_write(block_num: i64, buf: mut ref i64) -> i64 {
   if dharafs_crypto_get_enabled() == (1 as u32) {
     let scratch: mut ref i64 = dharafs_crypto_scratch_ptr();
@@ -315,18 +338,26 @@ fn dharafs_block_write(block_num: i64, buf: mut ref i64) -> i64 {
   return dharafs_block_write_raw(block_num, buf);
 }
 
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_block_payload_cap() -> i64 {
   return 448;
 }
 
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_file_max_len() -> i64 {
   return 4096;
 }
 
+#[bounded_stack(bytes = 36)]
+#[wcet(cycles = 7)]
 fn dharafs_default_mode() -> u32 {
   return 0x1A4 as u32;
 }
 
+#[bounded_stack(bytes = 108)]
+#[wcet(cycles = 58)]
 fn dharafs_check_permission(owner_uid: u32, owner_gid: u32, mode: u32, req_uid: u32, req_gid: u32, want_read: i64, want_write: i64, _want_exec: i64) -> i64 {
   if req_uid == (0 as u32) {
     return 1;
@@ -347,6 +378,7 @@ fn dharafs_check_permission(owner_uid: u32, owner_gid: u32, mode: u32, req_uid: 
   return 0;
 }
 
+#[bounded_stack(bytes = 96)]
 fn dharafs_dirindex_reset() -> i64 {
   let i: i64 = 0;
   while i < dirindex_max_slots() {
@@ -356,6 +388,7 @@ fn dharafs_dirindex_reset() -> i64 {
   return 0;
 }
 
+#[bounded_stack(bytes = 124)]
 fn dharafs_dirindex_hash(buf: mut ref i64, path_offset: i64, path_len: i64) -> u32 {
   let hash: u32 = 2166136261 as u32;
   let k: i64 = 0;
@@ -368,6 +401,7 @@ fn dharafs_dirindex_hash(buf: mut ref i64, path_offset: i64, path_len: i64) -> u
   return hash;
 }
 
+#[bounded_stack(bytes = 160)]
 fn dharafs_dirindex_path_matches(slot: i64, buf: mut ref i64, path_offset: i64, path_len: i64) -> i64 {
   if dirindex_get_pathlen_at(slot as u32) != path_len {
     return 0;
@@ -385,6 +419,7 @@ fn dharafs_dirindex_path_matches(slot: i64, buf: mut ref i64, path_offset: i64, 
   return matches;
 }
 
+#[bounded_stack(bytes = 276)]
 fn dharafs_dirindex_find_slot(buf: mut ref i64, path_offset: i64, path_len: i64, h: u32) -> i64 {
   let start: i64 = (h % (dirindex_max_slots() as u32)) as i64;
   let i: i64 = 0;
@@ -403,6 +438,7 @@ fn dharafs_dirindex_find_slot(buf: mut ref i64, path_offset: i64, path_len: i64,
   return 0 - 1;
 }
 
+#[bounded_stack(bytes = 352)]
 fn dharafs_dirindex_lookup_raw(path_buf: mut ref i64, path_len: i64) -> i64 {
   let h: u32 = dharafs_dirindex_hash(path_buf, 0, path_len);
   let slot: i64 = dharafs_dirindex_find_slot(path_buf, 0, path_len, h);
@@ -412,6 +448,7 @@ fn dharafs_dirindex_lookup_raw(path_buf: mut ref i64, path_len: i64) -> i64 {
   return dirindex_get_block_at(slot as u32);
 }
 
+#[bounded_stack(bytes = 428)]
 fn dharafs_dirindex_upsert(buf: mut ref i64, path_offset: i64, path_len: i64, block: i64) -> i64 {
   let h: u32 = dharafs_dirindex_hash(buf, path_offset, path_len);
   let existing: i64 = dharafs_dirindex_find_slot(buf, path_offset, path_len, h);
@@ -441,6 +478,7 @@ fn dharafs_dirindex_upsert(buf: mut ref i64, path_offset: i64, path_len: i64, bl
   return 0 - 1; // table full -- see this fn's own doc comment above
 }
 
+#[bounded_stack(bytes = 492)]
 fn dharafs_dirindex_upsert_raw(path_buf: mut ref i64, path_len: i64, block: i64) -> i64 {
   return dharafs_dirindex_upsert(path_buf, 0, path_len, block);
 }
@@ -450,6 +488,7 @@ fn dharafs_dirindex_upsert_raw(path_buf: mut ref i64, path_len: i64, block: i64)
 // behavior is still reachable -- see src/recovery.vani's own header
 // comment -- just no longer unconditional). Ported from DhruvaOS's
 // own kernel_main.vani.
+#[bounded_stack(bytes = 2940)]
 fn dharafs_init() -> i64 {
   let _ = dharafs_recovery_read_fail_set(0 as u32);   // per-init: only this init's scan may set it
   let _ = dharafs_dirindex_reset();
@@ -564,6 +603,7 @@ fn dharafs_init() -> i64 {
   return 0;
 }
 
+#[bounded_stack(bytes = 2796)]
 fn dharafs_append_raw(path_buf: mut ref i64, path_len: i64, data_buf: mut ref i64, data_len: i64, owner_uid: u32, owner_gid: u32, mode: u32) -> i64 {
   if path_len <= 0 {
     return 1; // reserved as the continuation-block sentinel, see
@@ -715,6 +755,7 @@ fn dharafs_append_raw(path_buf: mut ref i64, path_len: i64, data_buf: mut ref i6
   return 0;
 }
 
+#[bounded_stack(bytes = 3076)]
 fn dharafs_append(path: Str, data: Str) -> i64 {
   let path_len: i64 = str_len_bytes(path);
   let data_len: i64 = str_len_bytes(data);
@@ -751,6 +792,7 @@ fn dharafs_append(path: Str, data: Str) -> i64 {
   return dharafs_append_raw(path_buf, path_len, data_buf, data_len, owner_uid, owner_gid, mode);
 }
 
+#[bounded_stack(bytes = 2980)]
 fn dharafs_read_raw_checked(path_buf: mut ref i64, path_len: i64, out_buf: mut ref i64, req_uid: u32, req_gid: u32) -> i64 {
   let meta_buf: mut ref i64 = dharafs_stat_scratch_get();
   let stat_status: i64 = dharafs_stat_raw(path_buf, path_len, meta_buf);
@@ -767,42 +809,61 @@ fn dharafs_read_raw_checked(path_buf: mut ref i64, path_len: i64, out_buf: mut r
   return dharafs_read_raw(path_buf, path_len, out_buf);
 }
 
+#[bounded_stack(bytes = 36)]
+#[wcet(cycles = 7)]
 fn dharafs_attr_immutable() -> u32 {
   return 0x200 as u32;
 }
 
+#[bounded_stack(bytes = 36)]
+#[wcet(cycles = 7)]
 fn dharafs_attr_append_only() -> u32 {
   return 0x400 as u32;
 }
 
+#[bounded_stack(bytes = 36)]
+#[wcet(cycles = 7)]
 fn dharafs_attr_system() -> u32 {
   return 0x800 as u32;
 }
 
+#[bounded_stack(bytes = 36)]
+#[wcet(cycles = 7)]
 fn dharafs_attr_mask() -> u32 {
   return 0xE00 as u32;
 }
 
+#[bounded_stack(bytes = 80)]
+#[wcet(cycles = 10)]
 fn dharafs_mode_is_immutable(mode: u32) -> i64 {
   return if (mode & dharafs_attr_immutable()) != (0 as u32) { 1 } else { 0 };
 }
 
+#[bounded_stack(bytes = 80)]
+#[wcet(cycles = 10)]
 fn dharafs_mode_is_append_only(mode: u32) -> i64 {
   return if (mode & dharafs_attr_append_only()) != (0 as u32) { 1 } else { 0 };
 }
 
+#[bounded_stack(bytes = 124)]
+#[wcet(cycles = 10)]
 fn dharafs_mode_blocks_delete(mode: u32) -> i64 {
   return if (dharafs_mode_is_immutable(mode) == 1) || (dharafs_mode_is_append_only(mode) == 1) { 1 } else { 0 };
 }
 
+#[bounded_stack(bytes = 124)]
+#[wcet(cycles = 21)]
 fn dharafs_mode_blocks_rename_source(mode: u32) -> i64 {
   return dharafs_mode_is_immutable(mode);
 }
 
+#[bounded_stack(bytes = 168)]
+#[wcet(cycles = 21)]
 fn dharafs_mode_blocks_overwrite(mode: u32) -> i64 {
   return dharafs_mode_blocks_delete(mode);
 }
 
+#[bounded_stack(bytes = 136)]
 fn dharafs_is_valid_append_only_write(old_buf: mut ref i64, old_len: i64, new_buf: mut ref i64, new_len: i64) -> i64 {
   if new_len < old_len {
     return 0;
@@ -817,6 +878,7 @@ fn dharafs_is_valid_append_only_write(old_buf: mut ref i64, old_len: i64, new_bu
   return 1;
 }
 
+#[bounded_stack(bytes = 2972)]
 fn dharafs_attr_check_write(path_buf: mut ref i64, path_len: i64, data_buf: mut ref i64, data_len: i64, mode: u32) -> i64 {
   if dharafs_mode_is_immutable(mode) == 1 {
     return 0 - 4;
@@ -834,6 +896,7 @@ fn dharafs_attr_check_write(path_buf: mut ref i64, path_len: i64, data_buf: mut 
   return 0;
 }
 
+#[bounded_stack(bytes = 3120)]
 fn dharafs_write_raw_checked(path_buf: mut ref i64, path_len: i64, data_buf: mut ref i64, data_len: i64, req_uid: u32, req_gid: u32) -> i64 {
   // Hardening round: refuse outright while the background Tier 3
   // recovery scan (src/recovery.vani) hasn't finished -- see
@@ -861,6 +924,7 @@ fn dharafs_write_raw_checked(path_buf: mut ref i64, path_len: i64, data_buf: mut
   return dharafs_append_raw(path_buf, path_len, data_buf, data_len, owner_uid, owner_gid, mode);
 }
 
+#[bounded_stack(bytes = 2932)]
 fn dharafs_delete_raw_checked(path_buf: mut ref i64, path_len: i64, req_uid: u32, req_gid: u32) -> i64 {
   // See dharafs_write_raw_checked's own matching comment.
   if dharafs_recovery_active_get() == (1 as u32) {
@@ -888,6 +952,7 @@ fn dharafs_delete_raw_checked(path_buf: mut ref i64, path_len: i64, req_uid: u32
   return dharafs_delete_raw(path_buf, path_len);
 }
 
+#[bounded_stack(bytes = 3292)]
 fn dharafs_rename_raw_checked(old_path_buf: mut ref i64, old_path_len: i64, new_path_buf: mut ref i64, new_path_len: i64, req_uid: u32, req_gid: u32) -> i64 {
   // See dharafs_write_raw_checked's own matching comment.
   if dharafs_recovery_active_get() == (1 as u32) {
@@ -929,6 +994,7 @@ fn dharafs_rename_raw_checked(old_path_buf: mut ref i64, old_path_len: i64, new_
   return dharafs_rename_raw(old_path_buf, old_path_len, new_path_buf, new_path_len);
 }
 
+#[bounded_stack(bytes = 3100)]
 fn dharafs_chmod(path: Str, mode: u32) -> i64 {
   let meta_buf: mut ref i64 = dharafs_stat_scratch_get();
   let stat_status: i64 = dharafs_stat(path, meta_buf);
@@ -952,6 +1018,7 @@ fn dharafs_chmod(path: Str, mode: u32) -> i64 {
   return dharafs_append_raw(path_buf, path_len, data_buf, data_len, owner_uid, owner_gid, mode);
 }
 
+#[bounded_stack(bytes = 3100)]
 fn dharafs_chown(path: Str, uid: u32, gid: u32) -> i64 {
   let meta_buf: mut ref i64 = dharafs_stat_scratch_get();
   let stat_status: i64 = dharafs_stat(path, meta_buf);
@@ -974,6 +1041,7 @@ fn dharafs_chown(path: Str, uid: u32, gid: u32) -> i64 {
   return dharafs_append_raw(path_buf, path_len, data_buf, data_len, uid, gid, mode);
 }
 
+#[bounded_stack(bytes = 2996)]
 fn dharafs_chmod_checked(path_buf: mut ref i64, path_len: i64, new_mode: u32, req_uid: u32, _req_gid: u32) -> i64 {
   // See dharafs_write_raw_checked's own matching comment -- chmod is
   // implemented as a re-append (below), so it's write-shaped too.
@@ -998,6 +1066,7 @@ fn dharafs_chmod_checked(path_buf: mut ref i64, path_len: i64, new_mode: u32, re
   return dharafs_append_raw(path_buf, path_len, data_buf, data_len, owner_uid, owner_gid, new_mode);
 }
 
+#[bounded_stack(bytes = 2996)]
 fn dharafs_chown_checked(path_buf: mut ref i64, path_len: i64, new_uid: u32, new_gid: u32, req_uid: u32, _req_gid: u32) -> i64 {
   // See dharafs_write_raw_checked's own matching comment.
   if dharafs_recovery_active_get() == (1 as u32) {
@@ -1020,6 +1089,7 @@ fn dharafs_chown_checked(path_buf: mut ref i64, path_len: i64, new_uid: u32, new
   return dharafs_append_raw(path_buf, path_len, data_buf, data_len, new_uid, new_gid, mode);
 }
 
+#[bounded_stack(bytes = 3048)]
 fn dharafs_set_attr_raw(path_buf: mut ref i64, path_len: i64, new_attr_bits: u32, req_uid: u32, _req_gid: u32) -> i64 {
   let meta_buf: mut ref i64 = dharafs_stat_scratch_get();
   let stat_status: i64 = dharafs_stat_raw(path_buf, path_len, meta_buf);
@@ -1054,6 +1124,7 @@ fn dharafs_set_attr_raw(path_buf: mut ref i64, path_len: i64, new_attr_bits: u32
   return dharafs_append_raw(path_buf, path_len, data_buf, data_len, owner_uid, owner_gid, new_mode);
 }
 
+#[bounded_stack(bytes = 2884)]
 fn dharafs_get_attr_raw(path_buf: mut ref i64, path_len: i64) -> i64 {
   let meta_buf: mut ref i64 = dharafs_stat_scratch_get();
   let stat_status: i64 = dharafs_stat_raw(path_buf, path_len, meta_buf);
@@ -1064,6 +1135,7 @@ fn dharafs_get_attr_raw(path_buf: mut ref i64, path_len: i64) -> i64 {
   return (mode & dharafs_attr_mask()) as i64;
 }
 
+#[bounded_stack(bytes = 2684)]
 fn dharafs_find_latest_block_raw(path_buf: mut ref i64, path_len: i64) -> i64 {
   // Fast path: the hashed directory index (boot/dirindex_state.S) is
   // kept exactly in sync with every write that reaches this path
@@ -1141,6 +1213,7 @@ fn dharafs_find_latest_block_raw(path_buf: mut ref i64, path_len: i64) -> i64 {
   return best_block;
 }
 
+#[bounded_stack(bytes = 2772)]
 fn dharafs_find_latest_block(path: Str) -> i64 {
   let path_len: i64 = str_len_bytes(path);
   // No record could ever have a path this long (dharafs_append rejects it
@@ -1158,6 +1231,7 @@ fn dharafs_find_latest_block(path: Str) -> i64 {
   return dharafs_find_latest_block_raw(path_buf, path_len);
 }
 
+#[bounded_stack(bytes = 2660)]
 fn dharafs_find_block_as_of_raw(path_buf: mut ref i64, path_len: i64, max_seq: u32) -> i64 {
   let next_block: u32 = dharafs_state_get_next_block();
   let buf: mut ref i64 = dharafs_sd_scratch_get();
@@ -1197,6 +1271,7 @@ fn dharafs_find_block_as_of_raw(path_buf: mut ref i64, path_len: i64, max_seq: u
   return best_block;
 }
 
+#[bounded_stack(bytes = 96)]
 fn dharafs_snapshot_reset() -> i64 {
   let i: i64 = 0;
   while i < snapshot_max_slots() {
@@ -1206,6 +1281,7 @@ fn dharafs_snapshot_reset() -> i64 {
   return 0;
 }
 
+#[bounded_stack(bytes = 160)]
 fn dharafs_snapshot_find_by_name_raw(name_buf: mut ref i64, name_len: i64) -> i64 {
   let i: i64 = 0;
   while i < snapshot_max_slots() {
@@ -1231,6 +1307,7 @@ fn dharafs_snapshot_find_by_name_raw(name_buf: mut ref i64, name_len: i64) -> i6
   return 0 - 1;
 }
 
+#[bounded_stack(bytes = 300)]
 fn dharafs_snapshot_create_raw(name_buf: mut ref i64, name_len: i64) -> i64 {
   if (name_len <= 0) || (name_len > snapshot_max_name_bytes()) {
     return 0 - 1;
@@ -1263,6 +1340,7 @@ fn dharafs_snapshot_create_raw(name_buf: mut ref i64, name_len: i64) -> i64 {
   return slot;
 }
 
+#[bounded_stack(bytes = 232)]
 fn dharafs_snapshot_delete_raw(name_buf: mut ref i64, name_len: i64) -> i64 {
   let slot: i64 = dharafs_snapshot_find_by_name_raw(name_buf, name_len);
   if slot < 0 {
@@ -1272,6 +1350,7 @@ fn dharafs_snapshot_delete_raw(name_buf: mut ref i64, name_len: i64) -> i64 {
   return 0;
 }
 
+#[bounded_stack(bytes = 232)]
 fn dharafs_snapshot_pinned_seq_raw(name_buf: mut ref i64, name_len: i64) -> i64 {
   let slot: i64 = dharafs_snapshot_find_by_name_raw(name_buf, name_len);
   if slot < 0 {
@@ -1280,6 +1359,7 @@ fn dharafs_snapshot_pinned_seq_raw(name_buf: mut ref i64, name_len: i64) -> i64 
   return snapshot_pinned_seq_get_at(slot as u32);
 }
 
+#[bounded_stack(bytes = 2892)]
 fn dharafs_snapshot_read_raw(path_buf: mut ref i64, path_len: i64, name_buf: mut ref i64, name_len: i64, out_buf: mut ref i64) -> i64 {
   let slot: i64 = dharafs_snapshot_find_by_name_raw(name_buf, name_len);
   if slot < 0 {
@@ -1293,6 +1373,7 @@ fn dharafs_snapshot_read_raw(path_buf: mut ref i64, path_len: i64, name_buf: mut
   return dharafs_read_from_block_raw(blk, out_buf);
 }
 
+#[bounded_stack(bytes = 388)]
 fn dharafs_snapshot_create(name: Str) -> i64 {
   let name_len: i64 = str_len_bytes(name);
   if (name_len <= 0) || (name_len > 32) {
@@ -1307,6 +1388,7 @@ fn dharafs_snapshot_create(name: Str) -> i64 {
   return dharafs_snapshot_create_raw(name_buf, name_len);
 }
 
+#[bounded_stack(bytes = 320)]
 fn dharafs_snapshot_delete(name: Str) -> i64 {
   let name_len: i64 = str_len_bytes(name);
   if (name_len <= 0) || (name_len > 32) {
@@ -1321,6 +1403,7 @@ fn dharafs_snapshot_delete(name: Str) -> i64 {
   return dharafs_snapshot_delete_raw(name_buf, name_len);
 }
 
+#[bounded_stack(bytes = 3036)]
 fn dharafs_snapshot_read(path: Str, name: Str, out_buf: mut ref i64) -> i64 {
   let path_len: i64 = str_len_bytes(path);
   let name_len: i64 = str_len_bytes(name);
@@ -1345,6 +1428,7 @@ fn dharafs_snapshot_read(path: Str, name: Str, out_buf: mut ref i64) -> i64 {
   return dharafs_snapshot_read_raw(path_buf, path_len, name_buf, name_len, out_buf);
 }
 
+#[bounded_stack(bytes = 3104)]
 fn dharafs_compact(buf: mut ref i64, path_buf: mut ref i64, data_buf: mut ref i64) -> i64 {
   // Liveness below is "is this the latest block for its path?". If this
   // boot's recovery scan could not read some block, that block may hold a
@@ -1522,6 +1606,7 @@ fn dharafs_compact(buf: mut ref i64, path_buf: mut ref i64, data_buf: mut ref i6
   return 0;
 }
 
+#[bounded_stack(bytes = 2800)]
 fn dharafs_stat_raw(path_buf: mut ref i64, path_len: i64, meta_buf: mut ref i64) -> i64 {
   let blk: i64 = dharafs_find_latest_block_raw(path_buf, path_len);
   if blk < 0 {
@@ -1542,6 +1627,7 @@ fn dharafs_stat_raw(path_buf: mut ref i64, path_len: i64, meta_buf: mut ref i64)
   return 0;
 }
 
+#[bounded_stack(bytes = 2904)]
 fn dharafs_stat(path: Str, meta_buf: mut ref i64) -> i64 {
   let path_len: i64 = str_len_bytes(path);
   if path_len <= 0 {
@@ -1559,6 +1645,7 @@ fn dharafs_stat(path: Str, meta_buf: mut ref i64) -> i64 {
   return dharafs_stat_raw(path_buf, path_len, meta_buf);
 }
 
+#[bounded_stack(bytes = 2856)]
 fn dharafs_read_raw(path_buf: mut ref i64, path_len: i64, out_buf: mut ref i64) -> i64 {
   let blk: i64 = dharafs_find_latest_block_raw(path_buf, path_len);
   if blk < 0 {
@@ -1567,6 +1654,7 @@ fn dharafs_read_raw(path_buf: mut ref i64, path_len: i64, out_buf: mut ref i64) 
   return dharafs_read_from_block_raw(blk, out_buf);
 }
 
+#[bounded_stack(bytes = 2776)]
 fn dharafs_read_from_block_raw(blk: i64, out_buf: mut ref i64) -> i64 {
   let tmp: mut ref i64 = dharafs_sd_scratch_get();
   let rd_status: i64 = dharafs_block_read(blk, tmp);
@@ -1658,6 +1746,7 @@ fn dharafs_read_from_block_raw(blk: i64, out_buf: mut ref i64) -> i64 {
   return total_len_i;
 }
 
+#[bounded_stack(bytes = 2960)]
 fn dharafs_read(path: Str, out_buf: mut ref i64) -> i64 {
   let path_len: i64 = str_len_bytes(path);
   if path_len <= 0 {
@@ -1675,6 +1764,7 @@ fn dharafs_read(path: Str, out_buf: mut ref i64) -> i64 {
   return dharafs_read_raw(path_buf, path_len, out_buf);
 }
 
+#[bounded_stack(bytes = 2572)]
 fn dharafs_delete_raw(path_buf: mut ref i64, path_len: i64) -> i64 {
   if path_len <= 0 {
     return 1; // same reserved-sentinel reasoning as dharafs_append_raw
@@ -1727,6 +1817,7 @@ fn dharafs_delete_raw(path_buf: mut ref i64, path_len: i64) -> i64 {
   return 0;
 }
 
+#[bounded_stack(bytes = 2660)]
 fn dharafs_delete(path: Str) -> i64 {
   let path_len: i64 = str_len_bytes(path);
   if path_len > 32 {
@@ -1741,11 +1832,14 @@ fn dharafs_delete(path: Str) -> i64 {
   return dharafs_delete_raw(path_buf, path_len);
 }
 
+#[bounded_stack(bytes = 36)]
+#[wcet(cycles = 7)]
 fn dharafs_tx_begin_sentinel() -> u32 {
   return 0xFFFFFFF0 as u32; // distinct from the continuation marker
                             // (0) and every real path_len (1-32)
 }
 
+#[bounded_stack(bytes = 2552)]
 fn dharafs_tx_begin_raw(block_count: i64) -> i64 {
   // Defense in depth: dharafs_rename_raw (this function's only
   // caller) goes through dharafs_rename_raw_checked, already gated --
@@ -1780,6 +1874,7 @@ fn dharafs_tx_begin_raw(block_count: i64) -> i64 {
   return 0;
 }
 
+#[bounded_stack(bytes = 3100)]
 fn dharafs_rename_raw(old_path_buf: mut ref i64, old_path_len: i64, new_path_buf: mut ref i64, new_path_len: i64) -> i64 {
   if (old_path_len <= 0) || (old_path_len > 32) || (new_path_len <= 0) || (new_path_len > 32) {
     return 1;
@@ -1844,6 +1939,7 @@ fn dharafs_rename_raw(old_path_buf: mut ref i64, old_path_len: i64, new_path_buf
   return 0;
 }
 
+#[bounded_stack(bytes = 3228)]
 fn dharafs_rename(old_path: Str, new_path: Str) -> i64 {
   let old_len: i64 = str_len_bytes(old_path);
   let new_len: i64 = str_len_bytes(new_path);
@@ -1874,6 +1970,7 @@ fn dharafs_rename(old_path: Str, new_path: Str) -> i64 {
   return dharafs_rename_raw(old_buf, old_len, new_buf, new_len);
 }
 
+#[bounded_stack(bytes = 124)]
 fn dharafs_verified_companion_path_raw(path_buf: mut ref i64, path_len: i64, out_buf: mut ref i64) -> i64 {
   if (path_len + 7) > 32 {
     return 0 - 1;
@@ -1900,6 +1997,8 @@ fn dharafs_verified_companion_path_raw(path_buf: mut ref i64, path_len: i64, out
 // to the SHA-256-hash-verified companion-file feature -- a crypto-tier
 // feature this core-FS package excludes on purpose (see header.vani).
 
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_log_rollover_threshold() -> i64 {
   return 3584; // headroom under dharafs_file_max_len() (4096) --
                // combined with the 512-byte per-record cap below,
@@ -1907,16 +2006,22 @@ fn dharafs_log_rollover_threshold() -> i64 {
                // can never overflow: 3584 + 512 = 4096 exactly.
 }
 
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_log_record_max_len() -> i64 {
   return 512; // one "reasonable log line" -- generous for a sensor
               // reading or short structured record, small enough that
               // the rollover-threshold math above stays exact.
 }
 
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_log_retention_count() -> i64 {
   return 5;
 }
 
+#[bounded_stack(bytes = 108)]
+#[wcet(cycles = 472)]
 fn dharafs_log_write_index_digits(out_buf: mut ref i64, offset: i64, index: u32) -> i64 {
   let d0: u32 = (index / (1000 as u32)) % (10 as u32);
   let d1: u32 = (index / (100 as u32)) % (10 as u32);
@@ -1929,6 +2034,7 @@ fn dharafs_log_write_index_digits(out_buf: mut ref i64, offset: i64, index: u32)
   return 0;
 }
 
+#[bounded_stack(bytes = 228)]
 fn dharafs_log_path_raw(name_buf: mut ref i64, name_len: i64, index: u32, out_buf: mut ref i64) -> i64 {
   let total_len: i64 = 15 + name_len;
   if total_len > 32 {
@@ -1957,6 +2063,7 @@ fn dharafs_log_path_raw(name_buf: mut ref i64, name_len: i64, index: u32, out_bu
   return total_len;
 }
 
+#[bounded_stack(bytes = 140)]
 fn dharafs_log_header_path_raw(name_buf: mut ref i64, name_len: i64, out_buf: mut ref i64) -> i64 {
   let total_len: i64 = 10 + name_len;
   if total_len > 32 {
@@ -1982,6 +2089,7 @@ fn dharafs_log_header_path_raw(name_buf: mut ref i64, name_len: i64, out_buf: mu
   return total_len;
 }
 
+#[bounded_stack(bytes = 3216)]
 fn dharafs_log_append_raw(name_buf: mut ref i64, name_len: i64, record_buf: mut ref i64, record_len: i64, owner_uid: u32, owner_gid: u32, mode: u32) -> i64 {
   if (name_len <= 0) || (record_len <= 0) {
     return 1;
@@ -2077,6 +2185,7 @@ fn dharafs_log_append_raw(name_buf: mut ref i64, name_len: i64, record_buf: mut 
   return dharafs_append_raw(header_buf, header_len, header_data, 8, owner_uid, owner_gid, mode);
 }
 
+#[bounded_stack(bytes = 3344)]
 fn dharafs_log_append(name: Str, line: Str) -> i64 {
   let name_len: i64 = str_len_bytes(name);
   let line_len_s: i64 = str_len_bytes(line);
@@ -2098,6 +2207,7 @@ fn dharafs_log_append(name: Str, line: Str) -> i64 {
   return dharafs_log_append_raw(name_buf, name_len, record_buf, line_len_s, dharafs_user_get_uid(), dharafs_user_get_gid(), dharafs_default_mode());
 }
 
+#[bounded_stack(bytes = 3096)]
 fn dharafs_multiblock_self_test() -> i64 {
   let ok: i64 = 1;
   let file_len: i64 = 1000;
@@ -2166,6 +2276,7 @@ fn dharafs_multiblock_self_test() -> i64 {
   return 0;
 }
 
+#[bounded_stack(bytes = 3260)]
 fn dharafs_multiblock_crash_consistency_self_test() -> i64 {
   let ok: i64 = 1;
   let path: Str = "/crashtest/file";
@@ -2220,6 +2331,7 @@ fn dharafs_multiblock_crash_consistency_self_test() -> i64 {
   return 0;
 }
 
+#[bounded_stack(bytes = 188)]
 fn dharafs_dirlist_seen_contains(seen: mut ref i64, count: i64, path_buf: mut ref i64, seg_start: i64, seg_len: i64) -> i64 {
   let idx: i64 = 0;
   while idx < count {
@@ -2245,6 +2357,7 @@ fn dharafs_dirlist_seen_contains(seen: mut ref i64, count: i64, path_buf: mut re
   return 0;
 }
 
+#[bounded_stack(bytes = 152)]
 fn dharafs_dirlist_segment_equals(query_buf: mut ref i64, query_len: i64, path_buf: mut ref i64, seg_start: i64, seg_len: i64) -> i64 {
   if query_len != seg_len {
     return 0;
@@ -2261,6 +2374,7 @@ fn dharafs_dirlist_segment_equals(query_buf: mut ref i64, query_len: i64, path_b
   return 1;
 }
 
+#[bounded_stack(bytes = 3068)]
 fn dharafs_list_dir_raw(dir_buf: mut ref i64, dir_len: i64, query_buf: mut ref i64, query_len: i64) -> i64 {
   let skip_len: i64 = if dir_len == 0 { 1 } else { dir_len + 1 };
   let next_block: u32 = dharafs_state_get_next_block();
@@ -2379,6 +2493,7 @@ fn dharafs_list_dir_raw(dir_buf: mut ref i64, dir_len: i64, query_buf: mut ref i
   return classify_result;
 }
 
+#[bounded_stack(bytes = 3164)]
 fn dharafs_list_dir(dir: Str) -> i64 {
   let dir_len: i64 = str_len_bytes(dir);
   if dir_len > 32 {
@@ -2394,6 +2509,7 @@ fn dharafs_list_dir(dir: Str) -> i64 {
   return dharafs_list_dir_raw(dir_buf, dir_len, dummy, 0);
 }
 
+#[bounded_stack(bytes = 3204)]
 fn dharafs_list_dir_classify(dir: Str, segment: Str) -> i64 {
   let dir_len: i64 = str_len_bytes(dir);
   let seg_len: i64 = str_len_bytes(segment);
@@ -2422,6 +2538,7 @@ fn dharafs_list_dir_classify(dir: Str, segment: Str) -> i64 {
   return dharafs_list_dir_raw(dir_buf, dir_len, seg_buf, seg_len);
 }
 
+#[bounded_stack(bytes = 3560)]
 fn dharafs_permissions_self_test() -> i64 {
   let ok: i64 = 1;
   let _ = dharafs_user_set(0 as u32, 0 as u32); // start as root, the default
@@ -2552,6 +2669,7 @@ fn dharafs_permissions_self_test() -> i64 {
   return 0;
 }
 
+#[bounded_stack(bytes = 3300)]
 fn dharafs_directory_hierarchy_self_test() -> i64 {
   let ok: i64 = 1;
   let _ = dharafs_append("/docs/readme", "hello");
@@ -2590,6 +2708,7 @@ fn dharafs_directory_hierarchy_self_test() -> i64 {
   return 0;
 }
 
+#[bounded_stack(bytes = 2916)]
 fn dharafs_list(prefix: Str) -> i64 {
   let prefix_len: i64 = str_len_bytes(prefix);
   let next_block: u32 = dharafs_state_get_next_block();
@@ -2667,6 +2786,7 @@ fn dharafs_list(prefix: Str) -> i64 {
   return 0;
 }
 
+#[bounded_stack(bytes = 108)]
 fn dharafs_print_data(buf: mut ref i64, byte_len: i64) -> i64 {
   let i: i64 = 0;
   while i < byte_len {

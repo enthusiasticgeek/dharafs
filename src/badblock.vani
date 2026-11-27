@@ -23,7 +23,11 @@ extern "C" fn dharafs_badblock_bitmap_last_pool_slot_set(v: u32) -> u32;
 // region (see README.md for the full layout) -- no backward-
 // compatibility constraint to a pre-existing fixed block the way
 // DhruvaOS's own slots 0/1 have, since this is a brand-new package.
+#[bounded_stack(bytes = 40)]
+#[wcet(cycles = 6)]
 fn dharafs_badblock_bitmap_pool_size() -> i64 { return 8; }
+#[bounded_stack(bytes = 48)]
+#[wcet(cycles = 12)]
 fn dharafs_badblock_bitmap_block_at(pool_idx: i64) -> i64 {
   return 4400 + pool_idx;
 }
@@ -31,7 +35,11 @@ fn dharafs_badblock_bitmap_block_at(pool_idx: i64) -> i64 {
 // [0:4) checksum, [4:260) bitmap data (256 bytes = 2048 bits, one per
 // block of this package's own log region), [260:264) generation,
 // [264:512) unused.
+#[bounded_stack(bytes = 36)]
+#[wcet(cycles = 7)]
 fn dharafs_badblock_bitmap_data_bytes() -> u32 { return 256 as u32; }
+#[bounded_stack(bytes = 36)]
+#[wcet(cycles = 7)]
 fn dharafs_badblock_bitmap_generation_offset() -> u32 { return 260 as u32; }
 
 // Loads the RAM bitmap (runtime/dharafs_hardening_runtime.c) from
@@ -40,6 +48,7 @@ fn dharafs_badblock_bitmap_generation_offset() -> u32 { return 260 as u32; }
 // garbage -- "not known bad" is always the safe default; the worst
 // case is re-discovering a real bad block later, never silently
 // trusting one.
+#[bounded_stack(bytes = 2232)]
 fn dharafs_badblock_bitmap_load() -> i64 {
   let ram: mut ref i64 = dharafs_badblock_bitmap_buf_get();
   let sd_scratch: mut ref i64 = dharafs_alloc_bytes(512);
@@ -85,6 +94,7 @@ fn dharafs_badblock_bitmap_load() -> i64 {
 // something actually changed since the last load/persist (avoids
 // paying a real write for every single newly-classified block during
 // a scan that might classify many at once).
+#[bounded_stack(bytes = 1173)]
 fn dharafs_badblock_bitmap_persist() -> i64 {
   if dharafs_badblock_bitmap_dirty_get() == (0 as u32) {
     return 0;
@@ -113,6 +123,8 @@ fn dharafs_badblock_bitmap_persist() -> i64 {
   return 0;
 }
 
+#[bounded_stack(bytes = 108)]
+#[wcet(cycles = 163)]
 fn dharafs_badblock_is_marked(blk: i64) -> i64 {
   if (blk < 0) || (blk >= 2048) {
     return 0;
@@ -124,6 +136,8 @@ fn dharafs_badblock_is_marked(blk: i64) -> i64 {
   return if (b & ((1 as u32) << bit_idx)) != (0 as u32) { 1 } else { 0 };
 }
 
+#[bounded_stack(bytes = 112)]
+#[wcet(cycles = 207)]
 fn dharafs_badblock_mark(blk: i64) -> i64 {
   if (blk < 0) || (blk >= 2048) {
     return 0;
@@ -140,6 +154,7 @@ fn dharafs_badblock_mark(blk: i64) -> i64 {
   return 0;
 }
 
+#[bounded_stack(bytes = 1253)]
 fn dharafs_badblock_clear(blk: i64) -> i64 {
   if (blk < 0) || (blk >= 2048) {
     return 0;
