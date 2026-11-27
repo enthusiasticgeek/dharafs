@@ -451,6 +451,7 @@ fn dharafs_dirindex_upsert_raw(path_buf: mut ref i64, path_len: i64, block: i64)
 // comment -- just no longer unconditional). Ported from DhruvaOS's
 // own kernel_main.vani.
 fn dharafs_init() -> i64 {
+  let _ = dharafs_recovery_read_fail_set(0 as u32);   // per-init: only this init's scan may set it
   let _ = dharafs_dirindex_reset();
   let _ = dharafs_snapshot_reset();
   // Load persisted bad-block/suspect state before anything else
@@ -548,6 +549,7 @@ fn dharafs_init() -> i64 {
   let _ = dharafs_recovery_scan_cursor_set(scan_start_blk);
   let _ = dharafs_recovery_next_free_blk_found_set(scan_start_blk);
   let _ = dharafs_recovery_highest_seq_found_set(0 as u32);
+  let _ = dharafs_recovery_read_fail_set(0 as u32);
   let _ = dharafs_recovery_active_set(1 as u32);
   // What this degraded state actually permits, answered plainly: a
   // "not found" read during this window is NOT merely slow --
@@ -1344,6 +1346,15 @@ fn dharafs_snapshot_read(path: Str, name: Str, out_buf: mut ref i64) -> i64 {
 }
 
 fn dharafs_compact(buf: mut ref i64, path_buf: mut ref i64, data_buf: mut ref i64) -> i64 {
+  // Liveness below is "is this the latest block for its path?". If this
+  // boot's recovery scan could not read some block, that block may hold a
+  // path's newest record while the index points at an older one; a pass
+  // would then keep the stale version and erase the newest. Defer until a
+  // scan reads every block (the unreadable one is retried next boot, or
+  // confirmed bad by the suspect policy and excluded).
+  if dharafs_recovery_read_fail_get() != (0 as u32) {
+    return 0;
+  }
   let log_start: u32 = dharafs_state_get_log_start();
   let old_next_block: u32 = dharafs_state_get_next_block();
 

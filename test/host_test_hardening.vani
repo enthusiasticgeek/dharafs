@@ -204,6 +204,58 @@ fn test_ecc_parity_survives_crash() -> i64 {
   return 0;
 }
 
+
+// A transient read failure during the Tier-3 recovery scan must not hide
+// a record: the block must not be marked bad/empty, the failure must be
+// counted, compaction must refuse to judge liveness from that scan's
+// index, and once the block reads again the newest version is visible.
+extern "C" fn host_fail_read_block(block_num: i64) -> i64;
+// Simulated reboot that forces the Tier-3 exhaustive scan: the ECC RAM
+// cache is gone (as on a real reboot) and every checkpoint/write-cursor
+// slot is invalidated, so neither fast path applies.
+fn force_tier3_reboot() -> i64 {
+  let _ = dharafs_ecc_cache_flush();
+  let _ = dharafs_ecc_cache_set_sector_num(0 as u32);
+  let _ = dharafs_ecc_cache_set_dirty(0 as u32);
+  let z: mut ref i64 = dharafs_alloc_bytes(512);
+  let i: i64 = 0;
+  while i < dharafs_checkpoint_pool_size() { let _ = dharafs_block_write_raw(dharafs_checkpoint_block_at(i), z); i = i + 1; }
+  i = 0;
+  while i < dharafs_write_cursor_pool_size() { let _ = dharafs_block_write_raw(dharafs_write_cursor_block_at(i), z); i = i + 1; }
+  return dharafs_init();
+}
+fn test_scan_read_failure_does_not_hide_records() -> i64 {
+  let _ = host_virtual_disk_reset();
+  let _ = host_fail_read_block(0 - 1);
+  assert force_tier3_reboot() == 0;
+  let _ = drain_recovery();
+  assert dharafs_append("cfg.txt", "old") == 0;
+  assert dharafs_append("cfg.txt", "newest") == 0;
+  let newest_blk: i64 = dharafs_find_latest_block("cfg.txt");
+  assert newest_blk > 0;
+  // Reboot with the newest record's block unreadable -> Tier-3 scan.
+  let _ = host_fail_read_block(newest_blk);
+  assert force_tier3_reboot() == 0;
+  assert dharafs_recovery_active_get() == (1 as u32);   // really the exhaustive scan
+  let _ = drain_recovery();
+  assert dharafs_badblock_is_marked(newest_blk) == 0;
+  assert dharafs_recovery_read_fail_get() > (0 as u32);
+  let cbuf: mut ref i64 = dharafs_alloc_bytes(512);
+  let pbuf: mut ref i64 = dharafs_alloc_bytes(32);
+  let dbuf: mut ref i64 = dharafs_alloc_bytes(4096);
+  let next_before: u32 = dharafs_state_get_next_block();
+  assert dharafs_compact(cbuf, pbuf, dbuf) == 0;
+  assert dharafs_state_get_next_block() == next_before;   // deferred: nothing moved or erased
+  // The block reads again (transient fault): next boot sees the newest version.
+  let _ = host_fail_read_block(0 - 1);
+  assert force_tier3_reboot() == 0;
+  let _ = drain_recovery();
+  let rb: mut ref i64 = dharafs_alloc_bytes(4096);
+  assert dharafs_read("cfg.txt", rb) == 6;   // "newest"
+  assert dharafs_recovery_read_fail_get() == (0 as u32);
+  return 0;
+}
+
 fn main() -> i64 {
   let _ = test_ecc_correction();
   let _ = test_ecc_parity_survives_crash();
@@ -211,6 +263,7 @@ fn main() -> i64 {
   let _ = test_badblock_suspect_classification();
   let _ = test_three_tier_boot_path();
   let _ = test_write_gating_during_recovery();
+  let _ = test_scan_read_failure_does_not_hide_records();
   let _ = dharafs_log_puts("DharaFS hardening-round test suite: PASS\n");
   return 0;
 }

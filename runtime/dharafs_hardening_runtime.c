@@ -107,6 +107,14 @@ uint32_t dharafs_recovery_active_get(void) { return g_recovery_active; }
 uint32_t dharafs_recovery_active_set(uint32_t v) { g_recovery_active = v; return 0; }
 uint32_t dharafs_recovery_scan_cursor_get(void) { return g_recovery_scan_cursor; }
 uint32_t dharafs_recovery_scan_cursor_set(uint32_t v) { g_recovery_scan_cursor = v; return 0; }
+
+/* Read failures seen by the current Tier-3 recovery scan. Non-zero: the
+ * directory index rebuilt by that scan may omit a path's newest record
+ * (or point at an older version), so it must not be persisted as a
+ * trusted snapshot and compaction must not judge liveness from it. */
+static uint32_t g_recovery_read_fail = 0;
+uint32_t dharafs_recovery_read_fail_get(void) { return g_recovery_read_fail; }
+uint32_t dharafs_recovery_read_fail_set(uint32_t v) { g_recovery_read_fail = v; return 0; }
 uint32_t dharafs_recovery_next_free_blk_found_get(void) { return g_recovery_next_free_blk_found; }
 uint32_t dharafs_recovery_next_free_blk_found_set(uint32_t v) { g_recovery_next_free_blk_found = v; return 0; }
 uint32_t dharafs_recovery_highest_seq_found_get(void) { return g_recovery_highest_seq_found; }

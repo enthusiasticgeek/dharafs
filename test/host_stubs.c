@@ -36,8 +36,16 @@
 #define HOST_DISK_BLOCK_BYTES 512
 static unsigned char g_virtual_disk[HOST_DISK_BLOCKS * HOST_DISK_BLOCK_BYTES];
 
+/* Read-fault injection: one block whose reads fail (I/O error, data
+ * untouched on "disk") until cleared with host_fail_read_block(-1). */
+static int64_t g_fail_read_block = -1;
+int64_t host_fail_read_block(int64_t block_num) { g_fail_read_block = block_num; return 0; }
+
 int64_t dharafs_backend_read_block(int64_t block_num, int64_t *buf) {
     if (block_num < 0 || block_num >= HOST_DISK_BLOCKS) {
+        return -1;
+    }
+    if (block_num == g_fail_read_block) {
         return -1;
     }
     memcpy(buf, g_virtual_disk + (size_t)block_num * HOST_DISK_BLOCK_BYTES,

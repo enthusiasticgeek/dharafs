@@ -29,6 +29,8 @@ extern "C" fn dharafs_recovery_active_get() -> u32;
 extern "C" fn dharafs_recovery_active_set(v: u32) -> u32;
 extern "C" fn dharafs_recovery_scan_cursor_get() -> u32;
 extern "C" fn dharafs_recovery_scan_cursor_set(v: u32) -> u32;
+extern "C" fn dharafs_recovery_read_fail_get() -> u32;
+extern "C" fn dharafs_recovery_read_fail_set(v: u32) -> u32;
 extern "C" fn dharafs_recovery_next_free_blk_found_get() -> u32;
 extern "C" fn dharafs_recovery_next_free_blk_found_set(v: u32) -> u32;
 extern "C" fn dharafs_recovery_highest_seq_found_get() -> u32;
@@ -115,6 +117,9 @@ fn dharafs_dirindex_snapshot_persist(generation: u32) -> i64 {
   }
   let _ = buf_write_u32(header, 0 as u32, 0x44584944 as u32); // "DXID"
   let _ = buf_write_u32(header, 4 as u32, generation);
+  // byte 8 = 1 iff the index was built from a scan that read every block
+  // (Tier-1 boot only trusts such snapshots; older headers carry 0 here).
+  let _ = buf_write_byte(header, 8 as u32, if dharafs_recovery_read_fail_get() == (0 as u32) { 1 as u32 } else { 0 as u32 });
   let header_checksum: u32 = buf_checksum(header, 8 as u32, 504 as u32);
   let _ = buf_write_u32(header, 504 as u32, header_checksum);
   let header_wr_status: i64 = dharafs_block_write_raw(dharafs_dirindex_snapshot_header_block(), header);
@@ -155,6 +160,9 @@ fn dharafs_dirindex_snapshot_load(expect_generation: u32) -> i64 {
   let header_stored_checksum: u32 = buf_read_u32(header, 504 as u32);
   if header_computed != header_stored_checksum {
     return 0;
+  }
+  if buf_read_byte(header, 8 as u32) != (1 as u32) {
+    return 0;   // saved from an untrusted index (or predates the flag): full scan instead
   }
 
   let scratch: mut ref i64 = dharafs_alloc_bytes(512);
@@ -242,7 +250,19 @@ fn dharafs_recovery_scan_continue(buf: mut ref i64, budget_us: u32) -> i64 {
     let this_seq: u32 = buf_read_u32(buf, 4 as u32);
     let block_ok: i64 = if (rd_status != 0) || (stored_checksum != computed_checksum) || (this_seq == (0 as u32)) { 0 } else { 1 };
     if block_ok == 0 {
-      let _ = dharafs_badblock_mark(blk);
+      // A FAILED read is not evidence that a block holds no record (found
+      // on a real card: hundreds of "bad-or-empty" blocks held valid,
+      // newest records, hidden by transient read errors). Only a clean
+      // read with no valid record feeds the negative cache; an I/O
+      // failure goes through the suspect policy, which marks a block only
+      // after a second failure on a later boot -- and is counted, since
+      // the index this scan builds may then miss that path's newest record.
+      if rd_status != 0 {
+        let _ = dharafs_badblock_report_failure(blk);
+        let _ = dharafs_recovery_read_fail_set(dharafs_recovery_read_fail_get() + (1 as u32));
+      } else {
+        let _ = dharafs_badblock_mark(blk);
+      }
       diag_total_bad = diag_total_bad + 1;
       if (diag_total_bad % 64) == 0 {
         let _ = dharafs_badblock_bitmap_persist();
@@ -310,6 +330,9 @@ fn dharafs_recovery_scan_continue(buf: mut ref i64, budget_us: u32) -> i64 {
     let _ = dharafs_state_set(next_free_blk as u32, highest_seq + (1 as u32));
     let _ = dharafs_recovery_active_set(0 as u32);
     let _ = dharafs_log_puts("DharaFS: background recovery scan complete -- reads/writes/deletes/renames fully available.\n");
+    if dharafs_recovery_read_fail_get() != (0 as u32) {
+      let _ = dharafs_log_puts("DharaFS: recovery scan hit unreadable block(s) -- index not trusted: no snapshot, compaction deferred until a clean scan\n");
+    }
     // Establish a fresh (not clean -- this run never reached a clean
     // shutdown) checkpoint now that the true tail is finally known.
     // This is what breaks the catch-22 a checkpoint-less device is
