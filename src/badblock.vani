@@ -94,13 +94,24 @@ fn dharafs_badblock_bitmap_load() -> i64 {
 // something actually changed since the last load/persist (avoids
 // paying a real write for every single newly-classified block during
 // a scan that might classify many at once).
+extern "C" fn dharafs_bb_persist_scratch_get() -> mut ref i64;
+extern "C" fn dharafs_bb_persist_scratch_set(p: mut ref i64) -> i64;
+extern "C" fn dharafs_ptr_is_null(p: mut ref i64) -> u32;
+#[bounded_stack(bytes = 76)]
+#[wcet(cycles = 10)]
+fn ptr_to_u32_dfs(p: mut ref i64) -> u32 { return if dharafs_ptr_is_null(p) == (1 as u32) { 0 as u32 } else { 1 as u32 }; }
 #[bounded_stack(bytes = 1933)]
 fn dharafs_badblock_bitmap_persist() -> i64 {
   if dharafs_badblock_bitmap_dirty_get() == (0 as u32) {
     return 0;
   }
   let ram: mut ref i64 = dharafs_badblock_bitmap_buf_get();
-  let sd_scratch: mut ref i64 = dharafs_alloc_bytes(512);
+  // One persistent scratch (allocated on first use) -- was a fresh 512-byte
+  // allocation on every persist, a per-append leak with a non-freeing allocator.
+  if ptr_to_u32_dfs(dharafs_bb_persist_scratch_get()) == (0 as u32) {
+    let _ = dharafs_bb_persist_scratch_set(dharafs_alloc_bytes(512));
+  }
+  let sd_scratch: mut ref i64 = dharafs_bb_persist_scratch_get();
   let i: i64 = 0;
   while i < 512 {
     let _ = buf_write_byte(sd_scratch, i as u32, 0 as u32);

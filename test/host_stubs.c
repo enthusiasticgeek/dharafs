@@ -87,7 +87,10 @@ int64_t dharafs_backend_read_block_once(int64_t block_num, int64_t *buf) {
  * continuation-block path-bytes region), and calloc also puts ASAN's
  * redzones at the real allocation boundary. */
 
+static int64_t g_alloc_count = 0;
+int64_t host_alloc_count(void) { return g_alloc_count; }
 int64_t *dharafs_alloc_bytes(int64_t n) {
+    g_alloc_count++;
     return (int64_t *)calloc((size_t)n, 1);
 }
 

@@ -347,6 +347,24 @@ fn test_ecc_fast_encoder_matches_reference() -> i64 {
   return 0;
 }
 
+
+// Leak regression: persisting the bad-block bitmap (which every clear of a
+// marked block does) must not allocate per call.
+extern "C" fn host_alloc_count() -> i64;
+fn test_bitmap_persist_does_not_leak() -> i64 {
+  let _ = dharafs_badblock_mark(100);
+  let _ = dharafs_badblock_clear(100);   // first persist may allocate its scratch once
+  let a0: i64 = host_alloc_count();
+  let i: i64 = 0;
+  while i < 100 {
+    let _ = dharafs_badblock_mark(101);
+    let _ = dharafs_badblock_clear(101);   // clear persists immediately
+    i = i + 1;
+  }
+  assert host_alloc_count() == a0;
+  return 0;
+}
+
 fn main() -> i64 {
   let _ = test_ecc_correction();
   let _ = test_ecc_parity_survives_crash();
@@ -357,6 +375,7 @@ fn main() -> i64 {
   let _ = test_scan_read_failure_does_not_hide_records();
   let _ = test_many_paths_no_log_scans();
   let _ = test_ecc_fast_encoder_matches_reference();
+  let _ = test_bitmap_persist_does_not_leak();
   let _ = dharafs_log_puts("DharaFS hardening-round test suite: PASS\n");
   return 0;
 }

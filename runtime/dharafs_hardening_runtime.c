@@ -119,3 +119,13 @@ uint32_t dharafs_recovery_next_free_blk_found_get(void) { return g_recovery_next
 uint32_t dharafs_recovery_next_free_blk_found_set(uint32_t v) { g_recovery_next_free_blk_found = v; return 0; }
 uint32_t dharafs_recovery_highest_seq_found_get(void) { return g_recovery_highest_seq_found; }
 uint32_t dharafs_recovery_highest_seq_found_set(uint32_t v) { g_recovery_highest_seq_found = v; return 0; }
+
+/* Persistent scratch for dharafs_badblock_bitmap_persist (ported from
+ * DhruvaOS, 2026-11-27): it allocated 512 bytes on EVERY call -- and
+ * dharafs_badblock_clear persists immediately, i.e. on every append onto
+ * a previously marked block. With a never-freeing consumer allocator (as
+ * DhruvaOS's) that is an unbounded leak; on real HW it exhausted the heap. */
+static int64_t *g_bb_persist_scratch = 0;
+int64_t *dharafs_bb_persist_scratch_get(void) { return g_bb_persist_scratch; }
+int64_t dharafs_bb_persist_scratch_set(int64_t *p) { g_bb_persist_scratch = p; return 0; }
+uint32_t dharafs_ptr_is_null(int64_t *p) { return p == 0 ? 1u : 0u; }
