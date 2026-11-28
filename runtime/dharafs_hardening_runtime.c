@@ -128,4 +128,9 @@ uint32_t dharafs_recovery_highest_seq_found_set(uint32_t v) { g_recovery_highest
 static int64_t *g_bb_persist_scratch = 0;
 int64_t *dharafs_bb_persist_scratch_get(void) { return g_bb_persist_scratch; }
 int64_t dharafs_bb_persist_scratch_set(int64_t *p) { g_bb_persist_scratch = p; return 0; }
+/* Persistent dirindex-snapshot buffers (0 = data, 1 = header); see
+ * dharafs_snap_buf in src/recovery.vani. */
+static int64_t *g_snap_buf[2] = {0, 0};
+int64_t *dharafs_snap_buf_get(uint32_t which) { return which < 2u ? g_snap_buf[which] : 0; }
+int64_t dharafs_snap_buf_set(uint32_t which, int64_t *p) { if (which < 2u) g_snap_buf[which] = p; return 0; }
 uint32_t dharafs_ptr_is_null(int64_t *p) { return p == 0 ? 1u : 0u; }

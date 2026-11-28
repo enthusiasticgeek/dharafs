@@ -77,6 +77,22 @@ fn dharafs_dirindex_snapshot_block_for(slot: i64) -> i64 {
   return dharafs_dirindex_snapshot_data_base() + (slot / dharafs_dirindex_snapshot_slots_per_block());
 }
 
+extern "C" fn dharafs_snap_buf_get(which: u32) -> mut ref i64;
+extern "C" fn dharafs_snap_buf_set(which: u32, p: mut ref i64) -> i64;
+
+// Persistent snapshot buffers (0 = data, 1 = header), allocated once. The
+// persist and load paths allocated fresh 512 B buffers on every call, and
+// the allocator never frees -- a leak on every shutdown/reboot persist and
+// every (re)load. Same pattern as dharafs_bb_persist_scratch.
+#[bounded_stack(bytes = 120)]
+#[wcet(cycles = 55)]
+fn dharafs_snap_buf(which: u32) -> mut ref i64 {
+  if ptr_to_u32_dfs(dharafs_snap_buf_get(which)) == (0 as u32) {
+    let _ = dharafs_snap_buf_set(which, dharafs_alloc_bytes(512));
+  }
+  return dharafs_snap_buf_get(which);
+}
+
 // Returns 0 on success, -1 on any write/read-back failure -- caller
 // must NOT then write a clean_shutdown=1 checkpoint if this fails
 // (same "only promise what actually committed" discipline
@@ -91,7 +107,7 @@ fn dharafs_dirindex_snapshot_block_for(slot: i64) -> i64 {
 // fall back to the log scan).
 #[bounded_stack(bytes = 2077)]
 fn dharafs_dirindex_snapshot_persist(generation: u32) -> i64 {
-  let scratch: mut ref i64 = dharafs_alloc_bytes(512);
+  let scratch: mut ref i64 = dharafs_snap_buf(0 as u32);
   let per_blk: i64 = 12;
   let cap: i64 = per_blk * dharafs_dirindex_snapshot_data_blocks();
   let count: i64 = 0;
@@ -131,7 +147,7 @@ fn dharafs_dirindex_snapshot_persist(generation: u32) -> i64 {
     let _ = buf_write_u32(scratch, 0 as u32, buf_checksum(scratch, 4 as u32, 508 as u32));
     if dharafs_block_write_raw(dharafs_dirindex_snapshot_data_base() + blk, scratch) != 0 { return 0 - 1; }
   }
-  let header: mut ref i64 = dharafs_alloc_bytes(512);
+  let header: mut ref i64 = dharafs_snap_buf(1 as u32);
   let complete: u32 = if (dharafs_dirindex_complete_get() == (1 as u32)) && (dharafs_recovery_read_fail_get() == (0 as u32)) && (count <= cap) { 1 as u32 } else { 0 as u32 };
   let _ = buf_write_u32(header, 0 as u32, 0x44584932 as u32); // "DXI2"
   let _ = buf_write_u32(header, 4 as u32, generation);
@@ -155,14 +171,14 @@ fn dharafs_dirindex_snapshot_persist(generation: u32) -> i64 {
 // scope for this round), so there's nothing to stamp.
 #[bounded_stack(bytes = 2752)]
 fn dharafs_dirindex_snapshot_load(expect_generation: u32) -> i64 {
-  let header: mut ref i64 = dharafs_alloc_bytes(512);
+  let header: mut ref i64 = dharafs_snap_buf(1 as u32);
   if dharafs_block_read(dharafs_dirindex_snapshot_header_block(), header) != 0 { return 0; }
   if buf_read_u32(header, 0 as u32) != (0x44584932 as u32) { return 0; }   // not "DXI2" (incl. the old format)
   if buf_read_u32(header, 4 as u32) != expect_generation { return 0; }
   if buf_checksum(header, 8 as u32, 504 as u32) != buf_read_u32(header, 504 as u32) { return 0; }
   let count: i64 = buf_read_u32(header, 12 as u32) as i64;
   if (count < 0) || (count > 12 * dharafs_dirindex_snapshot_data_blocks()) { return 0; }
-  let scratch: mut ref i64 = dharafs_alloc_bytes(512);
+  let scratch: mut ref i64 = dharafs_snap_buf(0 as u32);
   let loaded: i64 = 0;
   let blk: i64 = 0;
   while loaded < count {

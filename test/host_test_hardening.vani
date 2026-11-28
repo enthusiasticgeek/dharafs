@@ -365,6 +365,22 @@ fn test_bitmap_persist_does_not_leak() -> i64 {
   return 0;
 }
 
+// Leak regression: the dirindex snapshot persist (every shutdown/reboot)
+// and load (every init) must not allocate per call.
+fn test_snapshot_persist_load_do_not_leak() -> i64 {
+  let _ = dharafs_dirindex_snapshot_persist(7 as u32);   // first call may allocate its buffers once
+  let _ = dharafs_dirindex_snapshot_load(7 as u32);
+  let a0: i64 = host_alloc_count();
+  let i: i64 = 0;
+  while i < 50 {
+    let _ = dharafs_dirindex_snapshot_persist(8 as u32);
+    let _ = dharafs_dirindex_snapshot_load(8 as u32);
+    i = i + 1;
+  }
+  assert host_alloc_count() == a0;
+  return 0;
+}
+
 fn main() -> i64 {
   let _ = test_ecc_correction();
   let _ = test_ecc_parity_survives_crash();
@@ -376,6 +392,7 @@ fn main() -> i64 {
   let _ = test_many_paths_no_log_scans();
   let _ = test_ecc_fast_encoder_matches_reference();
   let _ = test_bitmap_persist_does_not_leak();
+  let _ = test_snapshot_persist_load_do_not_leak();
   let _ = dharafs_log_puts("DharaFS hardening-round test suite: PASS\n");
   return 0;
 }
