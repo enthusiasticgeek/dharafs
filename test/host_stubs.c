@@ -41,6 +41,11 @@ static unsigned char g_virtual_disk[HOST_DISK_BLOCKS * HOST_DISK_BLOCK_BYTES];
 static int64_t g_fail_read_block = -1;
 int64_t host_fail_read_block(int64_t block_num) { g_fail_read_block = block_num; return 0; }
 
+/* Block-read counter, for performance regression tests (deterministic,
+ * unlike timing). */
+static int64_t g_read_count = 0;
+int64_t host_read_count(void) { return g_read_count; }
+
 int64_t dharafs_backend_read_block(int64_t block_num, int64_t *buf) {
     if (block_num < 0 || block_num >= HOST_DISK_BLOCKS) {
         return -1;
@@ -48,6 +53,7 @@ int64_t dharafs_backend_read_block(int64_t block_num, int64_t *buf) {
     if (block_num == g_fail_read_block) {
         return -1;
     }
+    g_read_count++;
     memcpy(buf, g_virtual_disk + (size_t)block_num * HOST_DISK_BLOCK_BYTES,
            HOST_DISK_BLOCK_BYTES);
     return 0;

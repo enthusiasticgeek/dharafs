@@ -139,7 +139,7 @@ fn dharafs_suspect_forgive_on_success(blk: i64) -> i64 {
   return 0;
 }
 
-#[bounded_stack(bytes = 2260)]
+#[bounded_stack(bytes = 2332)]
 fn dharafs_suspect_table_load() -> i64 {
   let buf: mut ref i64 = dharafs_suspect_buf_get();
   let sd_scratch: mut ref i64 = dharafs_alloc_bytes(512);
@@ -194,7 +194,7 @@ fn dharafs_suspect_table_load() -> i64 {
   return 0;
 }
 
-#[bounded_stack(bytes = 1149)]
+#[bounded_stack(bytes = 1909)]
 fn dharafs_suspect_table_persist() -> i64 {
   if dharafs_suspect_dirty_get() == (0 as u32) {
     return 0;

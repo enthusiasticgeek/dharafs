@@ -104,7 +104,7 @@ fn dharafs_checkpoint_build(rec: ref DharaFsCheckpoint, out: mut ref i64) -> i64
 // order (ties keep the first/lowest slot found); valid=0 if no slot
 // is CRC-valid at all -- caller must check before trusting any other
 // field.
-#[bounded_stack(bytes = 2332)]
+#[bounded_stack(bytes = 2372)]
 fn dharafs_checkpoint_lookup() -> DharaFsCheckpoint {
   let buf: mut ref i64 = dharafs_checkpoint_buf_get();
   let best_valid: i64 = 0;
@@ -137,7 +137,7 @@ fn dharafs_checkpoint_next_slot(rec: ref DharaFsCheckpoint) -> i64 {
 
 // Caller's own responsibility: only call this once a pass has proven
 // [new_log_start, log_end) is the complete, correct live state.
-#[bounded_stack(bytes = 1205)]
+#[bounded_stack(bytes = 1957)]
 fn dharafs_checkpoint_write(generation: u32, log_start: u32, log_end: u32, slot: i64, clean_shutdown: u32, next_seq: u32, cursor_generation: u32) -> i64 {
   let block_num: i64 = dharafs_checkpoint_block_at(slot);
   let rec: DharaFsCheckpoint = DharaFsCheckpoint {
@@ -201,7 +201,7 @@ fn dharafs_write_cursor_parse(raw: mut ref i64, chosen_slot: i64) -> DharaFsWrit
   };
 }
 
-#[bounded_stack(bytes = 2300)]
+#[bounded_stack(bytes = 2372)]
 fn dharafs_write_cursor_lookup() -> DharaFsWriteCursor {
   // Reuses the checkpoint's own scratch buffer -- see this file's own
   // header comment for why that's safe.
@@ -232,7 +232,7 @@ fn dharafs_write_cursor_lookup() -> DharaFsWriteCursor {
 // real data write that just completed no longer needs that buffer's
 // content, so this costs zero new allocation, only one extra real
 // write.
-#[bounded_stack(bytes = 1165)]
+#[bounded_stack(bytes = 1925)]
 fn dharafs_write_cursor_persist(buf: mut ref i64, generation: u32, next_block: u32, next_seq: u32, block_num: i64) -> i64 {
   let i: i64 = 0;
   while i < 512 {
@@ -256,7 +256,7 @@ fn dharafs_write_cursor_persist(buf: mut ref i64, generation: u32, next_block: u
 // caller as the append's own failure -- losing this hint just means
 // the next boot's Tier 2 recovery falls back to a larger forward
 // scan (or the full background scan), never incorrect behavior.
-#[bounded_stack(bytes = 1249)]
+#[bounded_stack(bytes = 2009)]
 fn dharafs_write_cursor_persist_fast(buf: mut ref i64, next_block: u32, next_seq: u32) -> i64 {
   let next_gen: u32 = dharafs_write_cursor_last_generation_get() + (1 as u32);
   let last_slot: i64 = dharafs_write_cursor_last_slot_get() as i64;
@@ -287,7 +287,7 @@ struct DharaFsForwardScanResult {
 // hitting the iteration bound without finding blank space) returns
 // ok=0 rather than guess -- caller must fall back to the full
 // background scan (src/recovery.vani) in every one of those cases.
-#[bounded_stack(bytes = 2764)]
+#[bounded_stack(bytes = 2836)]
 fn dharafs_write_cursor_forward_scan(hint_next_block: u32, hint_next_seq: u32, max_blk: i64) -> DharaFsForwardScanResult {
   let buf: mut ref i64 = dharafs_sd_scratch_get();
   let blk: i64 = hint_next_block as i64;

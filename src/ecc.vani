@@ -178,7 +178,110 @@ fn dharafs_ecc_cache_flush() -> i64 {
 // and-cleared by dharafs_block_write_raw itself (src/core.vani), on
 // EVERY write, unconditionally -- never left to leak into a later,
 // unrelated write.
-#[bounded_stack(bytes = 1009)]
+// PERFORMANCE: byte-table BCH encoder (ported from DhruvaOS, same day).
+// bch_encode is bit-serial with a call per register bit (~4096 x 104 per
+// 512-byte block) on every write, and every read ran the full 16-syndrome
+// decode even for a clean block. The register is linear over GF(2), so 8
+// serial steps collapse to R' = (R << 8) ^ T[R_top8 ^ data_byte], T[x] = 8
+// serial steps from a register holding x in its top byte. 104-bit register
+// = 13 little-endian bytes (top byte R[12]); data enters MSB-first from
+// byte 511 down -- bch_encode's own bit order. Proven identical offline and
+// re-checked against bch_encode at first use; on a mismatch the fast path
+// disables itself. Reads: syndromes are all zero exactly when re-encoding
+// reproduces the stored parity, so a clean block costs one fast encode + a
+// 13-byte compare; bch_decode_correct runs only on a mismatch.
+extern "C" fn dharafs_ecc_fast_table_get() -> mut ref i64;
+extern "C" fn dharafs_ecc_fast_table_set(p: mut ref i64) -> i64;
+extern "C" fn dharafs_ecc_fast_state_get() -> u32;
+extern "C" fn dharafs_ecc_fast_state_set(v: u32) -> u32;
+
+#[bounded_stack(bytes = 260)]
+fn dharafs_ecc_fast_build_table(table: mut ref i64) -> i64 {
+  let gen: [u8; 32] = dharafs_ecc_gen_poly();
+  let x: i64 = 0;
+  while x < 256 {
+    let reg: [u8; 32] = bch_zero32_bytes();
+    reg[12] = x as u8;
+    let shift_n: i64 = 0;   // ("step" is reserved in vani)
+    while shift_n < 8 {
+      let fb: u32 = ((reg[12] as u32) >> (7 as u32)) & (1 as u32);
+      let k: i64 = 12;
+      while k > 0 {
+        reg[k] = (((reg[k] as u32) << (1 as u32)) | ((reg[k - 1] as u32) >> (7 as u32))) as u8;
+        k = k - 1;
+      }
+      reg[0] = ((reg[0] as u32) << (1 as u32)) as u8;
+      if fb == (1 as u32) {
+        let g: i64 = 0;
+        while g < 13 { reg[g] = ((reg[g] as u32) ^ (gen[g] as u32)) as u8; g = g + 1; }
+      }
+      shift_n = shift_n + 1;
+    }
+    let b: i64 = 0;
+    while b < 13 { let _ = buf_write_byte(table, (x * 13 + b) as u32, reg[b] as u32); b = b + 1; }
+    x = x + 1;
+  }
+  return 0;
+}
+
+#[bounded_stack(bytes = 240)]
+fn dharafs_ecc_fast_parity(table: mut ref i64, buf: mut ref i64, out: mut ref [u8; 32]) -> i64 {
+  let r: [u8; 32] = bch_zero32_bytes();
+  let b: i64 = 511;
+  while b >= 0 {
+    let x: i64 = (((r[12] as u32) ^ buf_read_byte(buf, b as u32)) & (0xff as u32)) as i64;
+    let k: i64 = 12;
+    while k > 0 { r[k] = r[k - 1]; k = k - 1; }
+    r[0] = 0 as u8;
+    let t0: i64 = x * 13;
+    let j: i64 = 0;
+    while j < 13 { r[j] = ((r[j] as u32) ^ buf_read_byte(table, (t0 + j) as u32)) as u8; j = j + 1; }
+    b = b - 1;
+  }
+  let m: i64 = 0;
+  while m < 32 { out[m] = if m < 13 { r[m] } else { 0 as u8 }; m = m + 1; }
+  return 0;
+}
+
+#[bounded_stack(bytes = 1037)]
+fn dharafs_ecc_fast_ensure() -> i64 {
+  let st: u32 = dharafs_ecc_fast_state_get();
+  if st == (1 as u32) { return 1; }
+  if st == (2 as u32) { return 0; }
+  let table: mut ref i64 = dharafs_alloc_bytes(3328);   // built exactly once
+  let _ = dharafs_ecc_fast_build_table(table);
+  let _ = dharafs_ecc_fast_table_set(table);
+  let probe: mut ref i64 = dharafs_alloc_bytes(512);
+  let gen: [u8; 32] = dharafs_ecc_gen_poly();
+  let ok: i64 = 1;
+  let pat: i64 = 0;
+  while pat < 2 {
+    let plain: [u8; 512] = [0 as u8; 512];
+    let i: i64 = 0;
+    while i < 512 {
+      let v: u32 = if pat == 0 { ((i * 37 + 11) & 0xff) as u32 } else { (((i * i) ^ (i >> 3)) & 0xff) as u32 };
+      plain[i] = v as u8;
+      let _ = buf_write_byte(probe, i as u32, v);
+      i = i + 1;
+    }
+    let ref_par: [u8; 32] = bch_zero32_bytes();
+    let _ = bch_encode(ref plain, dharafs_ecc_param_data_bits(), ref gen, dharafs_ecc_param_parity_bits(), mut ref ref_par);
+    let fast_par: [u8; 32] = bch_zero32_bytes();
+    let _ = dharafs_ecc_fast_parity(table, probe, mut ref fast_par);
+    let q: i64 = 0;
+    while q < 13 { if ref_par[q] != fast_par[q] { ok = 0; } q = q + 1; }
+    pat = pat + 1;
+  }
+  if ok == 1 {
+    let _ = dharafs_ecc_fast_state_set(1 as u32);
+    return 1;
+  }
+  let _ = dharafs_ecc_fast_state_set(2 as u32);
+  let _ = dharafs_log_puts("DharaFS ECC: byte-table encoder self-check MISMATCH -- using bit-serial BCH only\n");
+  return 0;
+}
+
+#[bounded_stack(bytes = 1769)]
 fn dharafs_ecc_protect_on_write(block_num: i64, buf: mut ref i64, skip_protect: u32) -> i64 {
   if dharafs_ecc_in_scope(block_num) == 0 {
     return 0;
@@ -192,15 +295,19 @@ fn dharafs_ecc_protect_on_write(block_num: i64, buf: mut ref i64, skip_protect: 
     let _ = dharafs_ecc_cache_set_dirty(1 as u32);
     return dharafs_ecc_cache_flush(); // write-through, see dharafs_ecc_cache_flush
   }
-  let plain: [u8; 512] = [0 as u8; 512];
-  let i: i64 = 0;
-  while i < 512 {
-    plain[i] = buf_read_byte(buf, i as u32) as u8;
-    i = i + 1;
-  }
-  let gen: [u8; 32] = dharafs_ecc_gen_poly();
   let parity: [u8; 32] = bch_zero32_bytes();
-  let _ = bch_encode(ref plain, dharafs_ecc_param_data_bits(), ref gen, dharafs_ecc_param_parity_bits(), mut ref parity);
+  if dharafs_ecc_fast_ensure() == 1 {
+    let _ = dharafs_ecc_fast_parity(dharafs_ecc_fast_table_get(), buf, mut ref parity);
+  } else {
+    let plain: [u8; 512] = [0 as u8; 512];
+    let i: i64 = 0;
+    while i < 512 {
+      plain[i] = buf_read_byte(buf, i as u32) as u8;
+      i = i + 1;
+    }
+    let gen: [u8; 32] = dharafs_ecc_gen_poly();
+    let _ = bch_encode(ref plain, dharafs_ecc_param_data_bits(), ref gen, dharafs_ecc_param_parity_bits(), mut ref parity);
+  }
 
   let sector_num: i64 = dharafs_ecc_table_sector_for(block_num);
   let _ = dharafs_ecc_cache_ensure(sector_num);
@@ -225,7 +332,7 @@ fn dharafs_ecc_protect_on_write(block_num: i64, buf: mut ref i64, skip_protect: 
 // to check against -- a block written before ECC existed, or outside
 // this package's own scope) or 9 (uncorrectable -- never silently
 // returns corrupted bytes as if they were good).
-#[bounded_stack(bytes = 2012)]
+#[bounded_stack(bytes = 2084)]
 fn dharafs_ecc_verify_on_read(block_num: i64, buf: mut ref i64) -> i64 {
   if dharafs_ecc_in_scope(block_num) == 0 {
     return 0;
@@ -237,6 +344,19 @@ fn dharafs_ecc_verify_on_read(block_num: i64, buf: mut ref i64) -> i64 {
   let magic: u32 = buf_read_u32_be(cache_buf, off);
   if magic != (0x44454343 as u32) {
     return 0;
+  }
+  if dharafs_ecc_fast_ensure() == 1 {
+    let fp: [u8; 32] = bch_zero32_bytes();
+    let _ = dharafs_ecc_fast_parity(dharafs_ecc_fast_table_get(), buf, mut ref fp);
+    let same: i64 = 1;
+    let q: i64 = 0;
+    while q < 13 {
+      if (fp[q] as u32) != buf_read_byte(cache_buf, (off + 8 + q) as u32) { same = 0; }
+      q = q + 1;
+    }
+    if same == 1 {
+      return 0;
+    }
   }
   let plain: [u8; 512] = [0 as u8; 512];
   let i: i64 = 0;
@@ -277,7 +397,7 @@ fn dharafs_ecc_verify_on_read(block_num: i64, buf: mut ref i64) -> i64 {
 // next is pure waste (and, on a backend with a real retry ladder,
 // potentially very slow -- see DhruvaOS's own history of this exact
 // bug). ECC correction is kept (it's a free, RAM-only decode).
-#[bounded_stack(bytes = 2076)]
+#[bounded_stack(bytes = 2148)]
 #[wcet(cycles = 19)]
 fn dharafs_block_read_once_with_ecc(block_num: i64, buf: mut ref i64) -> i64 {
   let result: i64 = dharafs_backend_read_block_once(block_num, buf);

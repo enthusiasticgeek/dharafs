@@ -256,6 +256,97 @@ fn test_scan_read_failure_does_not_hide_records() -> i64 {
   return 0;
 }
 
+
+// PERFORMANCE regression: more distinct paths than the old 256-slot index,
+// written right after a full recovery scan (index complete). Each write of a
+// NEW path must not scan the log (the old behavior: every lookup miss read
+// every log block); absent-path lookups must cost no reads at all; and every
+// file must read back, on the same boot and after a clean-shutdown reboot
+// (Tier-1 snapshot path).
+extern "C" fn host_read_count() -> i64;
+fn perf_name(i: i64, out: mut ref i64) -> i64 {
+  let _ = buf_write_byte(out, 0 as u32, 102 as u32);  // 'f'
+  let _ = buf_write_byte(out, 1 as u32, (48 + (i / 100) % 10) as u32);
+  let _ = buf_write_byte(out, 2 as u32, (48 + (i / 10) % 10) as u32);
+  let _ = buf_write_byte(out, 3 as u32, (48 + i % 10) as u32);
+  return 4;
+}
+fn test_many_paths_no_log_scans() -> i64 {
+  let _ = host_virtual_disk_reset();
+  let _ = host_fail_read_block(0 - 1);
+  assert force_tier3_reboot() == 0;
+  let _ = drain_recovery();
+  assert dharafs_dirindex_complete_get() == (1 as u32);
+  let name: mut ref i64 = dharafs_alloc_bytes(32);
+  let data: mut ref i64 = dharafs_alloc_bytes(512);
+  let _ = buf_write_byte(data, 0 as u32, 120 as u32);  // 'x'
+  let r0: i64 = host_read_count();
+  let i: i64 = 0;
+  while i < 300 {
+    let nl: i64 = perf_name(i, name);
+    assert dharafs_append_raw(name, nl, data, 1, 0 as u32, 0 as u32, 420 as u32) == 0;   // root, 0644
+    i = i + 1;
+  }
+  let reads: i64 = host_read_count() - r0;
+  // A log scan per write would be ~ (300 x avg log length) = tens of
+  // thousands of reads; the bounded per-write cost is a handful.
+  assert reads < (300 * 8);
+  assert dharafs_dirindex_complete_get() == (1 as u32);
+  let r1: i64 = host_read_count();
+  assert dharafs_find_latest_block("no-such-file") < 0;
+  assert host_read_count() == r1;   // a miss on a complete index reads nothing
+  let rb: mut ref i64 = dharafs_alloc_bytes(4096);
+  i = 0;
+  while i < 300 {
+    let nl2: i64 = perf_name(i, name);
+    assert dharafs_find_latest_block_raw(name, nl2) > 0;
+    i = i + 1;
+  }
+  // clean shutdown -> Tier-1 reboot from the packed snapshot
+  let ck: DharaFsCheckpoint = dharafs_checkpoint_lookup();
+  assert dharafs_dirindex_snapshot_persist(ck.generation + (1 as u32)) == 0;
+  let slot2: i64 = if ck.valid == 1 { dharafs_checkpoint_next_slot(ref ck) } else { 0 };
+  assert dharafs_checkpoint_write(ck.generation + (1 as u32), dharafs_state_get_log_start(), dharafs_state_get_next_block(), slot2, 1 as u32, dharafs_state_get_next_seq(), dharafs_write_cursor_last_generation_get()) == 0;
+  assert dharafs_init() == 0;
+  assert dharafs_recovery_active_get() == (0 as u32);   // Tier 1: no scan
+  assert dharafs_dirindex_complete_get() == (0 as u32); // 300 entries > 288-entry snapshot: loaded, but not complete
+  i = 0;
+  while i < 300 {
+    let nl3: i64 = perf_name(i, name);
+    assert dharafs_find_latest_block_raw(name, nl3) > 0;
+    i = i + 1;
+  }
+  return 0;
+}
+
+// The byte-table encoder must agree with the reference bit-serial bch_encode.
+fn test_ecc_fast_encoder_matches_reference() -> i64 {
+  assert dharafs_ecc_fast_ensure() == 1;
+  let blk: mut ref i64 = dharafs_alloc_bytes(512);
+  let gen: [u8; 32] = dharafs_ecc_gen_poly();
+  let seed: u32 = 12345 as u32;
+  let n: i64 = 0;
+  while n < 20 {
+    let plain: [u8; 512] = [0 as u8; 512];
+    let i: i64 = 0;
+    while i < 512 {
+      seed = wrapping_add(wrapping_mul(seed, 1103515245 as u32), 12345 as u32);
+      let v: u32 = (seed >> (16 as u32)) & (0xff as u32);
+      plain[i] = v as u8;
+      let _ = buf_write_byte(blk, i as u32, v);
+      i = i + 1;
+    }
+    let ref_par: [u8; 32] = bch_zero32_bytes();
+    let _ = bch_encode(ref plain, dharafs_ecc_param_data_bits(), ref gen, dharafs_ecc_param_parity_bits(), mut ref ref_par);
+    let fp: [u8; 32] = bch_zero32_bytes();
+    let _ = dharafs_ecc_fast_parity(dharafs_ecc_fast_table_get(), blk, mut ref fp);
+    let q: i64 = 0;
+    while q < 32 { assert fp[q] == ref_par[q]; q = q + 1; }
+    n = n + 1;
+  }
+  return 0;
+}
+
 fn main() -> i64 {
   let _ = test_ecc_correction();
   let _ = test_ecc_parity_survives_crash();
@@ -264,6 +355,8 @@ fn main() -> i64 {
   let _ = test_three_tier_boot_path();
   let _ = test_write_gating_during_recovery();
   let _ = test_scan_read_failure_does_not_hide_records();
+  let _ = test_many_paths_no_log_scans();
+  let _ = test_ecc_fast_encoder_matches_reference();
   let _ = dharafs_log_puts("DharaFS hardening-round test suite: PASS\n");
   return 0;
 }

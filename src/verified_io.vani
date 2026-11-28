@@ -34,7 +34,7 @@ extern "C" fn dharafs_verified_digest_b_scratch_get() -> mut ref i64;
 // companion path above. Both writes use the given owner/mode -- the
 // digest record is never independently owner/permission-managed, it
 // always mirrors whatever the data file it protects has.
-#[bounded_stack(bytes = 2928)]
+#[bounded_stack(bytes = 3000)]
 fn dharafs_write_verified_raw(path_buf: mut ref i64, path_len: i64, data_buf: mut ref i64, data_len: i64, owner_uid: u32, owner_gid: u32, mode: u32) -> i64 {
   let companion_buf: mut ref i64 = dharafs_verified_companion_scratch_get();
   let companion_len: i64 = dharafs_verified_companion_path_raw(path_buf, path_len, companion_buf);
@@ -57,7 +57,7 @@ fn dharafs_write_verified_raw(path_buf: mut ref i64, path_len: i64, data_buf: mu
 // Permission-enforcing entry point -- identical preserve-on-overwrite
 // and write-permission logic to dharafs_write_raw_checked, just also
 // carrying the digest write through dharafs_write_verified_raw above.
-#[bounded_stack(bytes = 3112)]
+#[bounded_stack(bytes = 3184)]
 fn dharafs_write_verified_checked(path_buf: mut ref i64, path_len: i64, data_buf: mut ref i64, data_len: i64, req_uid: u32, req_gid: u32) -> i64 {
   let meta_buf: mut ref i64 = dharafs_stat_scratch_get();
   let stat_status: i64 = dharafs_stat_raw(path_buf, path_len, meta_buf);
@@ -87,7 +87,7 @@ fn dharafs_write_verified_checked(path_buf: mut ref i64, path_len: i64, data_buf
 // alone catches. No companion digest at all is NOT an error --
 // verification is opt-in per path, so that case just returns the
 // plain data length, same as an unverified read.
-#[bounded_stack(bytes = 3140)]
+#[bounded_stack(bytes = 3212)]
 fn dharafs_read_verified_checked(path_buf: mut ref i64, path_len: i64, out_buf: mut ref i64, req_uid: u32, req_gid: u32) -> i64 {
   let data_len: i64 = dharafs_read_raw_checked(path_buf, path_len, out_buf, req_uid, req_gid);
   if data_len < 0 {
@@ -120,7 +120,7 @@ fn dharafs_read_verified_checked(path_buf: mut ref i64, path_len: i64, out_buf: 
 // dharafs_append/dharafs_read shape: copy into the shared path
 // scratch, run the current user's uid/gid through the checked entry
 // points above.
-#[bounded_stack(bytes = 3256)]
+#[bounded_stack(bytes = 3328)]
 fn dharafs_write_verified(path: Str, data: Str) -> i64 {
   let path_len: i64 = str_len_bytes(path);
   let data_len: i64 = str_len_bytes(data);
@@ -148,7 +148,7 @@ fn dharafs_write_verified(path: Str, data: Str) -> i64 {
   return dharafs_write_verified_checked(path_buf, path_len, data_buf, data_len, dharafs_user_get_uid(), dharafs_user_get_gid());
 }
 
-#[bounded_stack(bytes = 3244)]
+#[bounded_stack(bytes = 3316)]
 fn dharafs_read_verified(path: Str, out_buf: mut ref i64) -> i64 {
   let path_len: i64 = str_len_bytes(path);
   if path_len <= 0 {

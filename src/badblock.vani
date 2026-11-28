@@ -48,7 +48,7 @@ fn dharafs_badblock_bitmap_generation_offset() -> u32 { return 260 as u32; }
 // garbage -- "not known bad" is always the safe default; the worst
 // case is re-discovering a real bad block later, never silently
 // trusting one.
-#[bounded_stack(bytes = 2232)]
+#[bounded_stack(bytes = 2304)]
 fn dharafs_badblock_bitmap_load() -> i64 {
   let ram: mut ref i64 = dharafs_badblock_bitmap_buf_get();
   let sd_scratch: mut ref i64 = dharafs_alloc_bytes(512);
@@ -94,7 +94,7 @@ fn dharafs_badblock_bitmap_load() -> i64 {
 // something actually changed since the last load/persist (avoids
 // paying a real write for every single newly-classified block during
 // a scan that might classify many at once).
-#[bounded_stack(bytes = 1173)]
+#[bounded_stack(bytes = 1933)]
 fn dharafs_badblock_bitmap_persist() -> i64 {
   if dharafs_badblock_bitmap_dirty_get() == (0 as u32) {
     return 0;
@@ -154,7 +154,7 @@ fn dharafs_badblock_mark(blk: i64) -> i64 {
   return 0;
 }
 
-#[bounded_stack(bytes = 1253)]
+#[bounded_stack(bytes = 2013)]
 fn dharafs_badblock_clear(blk: i64) -> i64 {
   if (blk < 0) || (blk >= 2048) {
     return 0;

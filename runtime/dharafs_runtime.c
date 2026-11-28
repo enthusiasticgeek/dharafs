@@ -148,30 +148,50 @@ uint32_t dharafs_commit_count_increment(void) {
 
 uint32_t dharafs_commit_count_get(void) { return g_commit_count; }
 
-/* ---- Hashed directory index: 256 fixed slots, up to 32 path bytes
- * each. A miss (or an out-of-range index -- can't happen from lib.vani
- * itself, since dirindex_max_slots()==256 bounds every caller, but the
- * `% 256` here matches upstream's own defensive wraparound rather than
- * trusting that invariant blindly) just means "index unknown", and
- * dharafs_find_latest_block_raw's own linear-scan fallback handles
- * that correctly -- see src/lib.vani's header comment. */
+/* ---- Hashed directory index. DHARAFS_DIRINDEX_SLOTS fixed slots (default
+ * 4096: twice the 2048-block log, so it can index every possible path at
+ * <= 50% load and never needs to refuse an insert), up to 32 path bytes
+ * each. Override with -DDHARAFS_DIRINDEX_SLOTS=N for a different log size;
+ * dharafs_dirindex_capacity() tells the vani side. A table that does fill
+ * up clears the index's "complete" flag (core.vani), so misses fall back
+ * to the linear log scan -- slower, never wrong. */
+#ifndef DHARAFS_DIRINDEX_SLOTS
+#define DHARAFS_DIRINDEX_SLOTS 4096
+#endif
+#define DIX DHARAFS_DIRINDEX_SLOTS
 
-static int64_t g_dirindex_valid[256];
-static int64_t g_dirindex_hash[256];
-static int64_t g_dirindex_pathlen[256];
-static int64_t g_dirindex_block[256];
-static uint8_t g_dirindex_path_bytes[256 * 32];
+static int64_t g_dirindex_valid[DIX];
+static int64_t g_dirindex_hash[DIX];
+static int64_t g_dirindex_pathlen[DIX];
+static int64_t g_dirindex_block[DIX];
+static uint8_t g_dirindex_path_bytes[DIX * 32];
+static uint32_t g_dirindex_complete = 0;
+static uint32_t g_dirindex_overflowed = 0;
 
-int64_t dirindex_get_valid_at(uint32_t i) { return g_dirindex_valid[i % 256]; }
-int64_t dirindex_set_valid_at(uint32_t i, uint32_t v) { g_dirindex_valid[i % 256] = v; return 0; }
-int64_t dirindex_get_hash_at(uint32_t i) { return g_dirindex_hash[i % 256]; }
-int64_t dirindex_set_hash_at(uint32_t i, uint32_t v) { g_dirindex_hash[i % 256] = v; return 0; }
-int64_t dirindex_get_pathlen_at(uint32_t i) { return g_dirindex_pathlen[i % 256]; }
-int64_t dirindex_set_pathlen_at(uint32_t i, uint32_t v) { g_dirindex_pathlen[i % 256] = v; return 0; }
-int64_t dirindex_get_block_at(uint32_t i) { return g_dirindex_block[i % 256]; }
-int64_t dirindex_set_block_at(uint32_t i, uint32_t v) { g_dirindex_block[i % 256] = v; return 0; }
-int64_t dirindex_get_path_byte(uint32_t combined_index) { return g_dirindex_path_bytes[combined_index % (256 * 32)]; }
-int64_t dirindex_set_path_byte(uint32_t combined_index, uint32_t v) { g_dirindex_path_bytes[combined_index % (256 * 32)] = (uint8_t)v; return 0; }
+int64_t dharafs_dirindex_capacity(void) { return DIX; }
+uint32_t dharafs_dirindex_complete_get(void) { return g_dirindex_complete; }
+uint32_t dharafs_dirindex_complete_set(uint32_t v) { g_dirindex_complete = v; return 0; }
+uint32_t dharafs_dirindex_overflowed_get(void) { return g_dirindex_overflowed; }
+uint32_t dharafs_dirindex_overflowed_set(uint32_t v) { g_dirindex_overflowed = v; return 0; }
+int64_t dirindex_get_valid_at(uint32_t i) { return g_dirindex_valid[i % DIX]; }
+int64_t dirindex_set_valid_at(uint32_t i, uint32_t v) { g_dirindex_valid[i % DIX] = v; return 0; }
+int64_t dirindex_get_hash_at(uint32_t i) { return g_dirindex_hash[i % DIX]; }
+int64_t dirindex_set_hash_at(uint32_t i, uint32_t v) { g_dirindex_hash[i % DIX] = v; return 0; }
+int64_t dirindex_get_pathlen_at(uint32_t i) { return g_dirindex_pathlen[i % DIX]; }
+int64_t dirindex_set_pathlen_at(uint32_t i, uint32_t v) { g_dirindex_pathlen[i % DIX] = v; return 0; }
+int64_t dirindex_get_block_at(uint32_t i) { return g_dirindex_block[i % DIX]; }
+int64_t dirindex_set_block_at(uint32_t i, uint32_t v) { g_dirindex_block[i % DIX] = v; return 0; }
+int64_t dirindex_get_path_byte(uint32_t combined_index) { return g_dirindex_path_bytes[combined_index % (DIX * 32)]; }
+int64_t dirindex_set_path_byte(uint32_t combined_index, uint32_t v) { g_dirindex_path_bytes[combined_index % (DIX * 32)] = (uint8_t)v; return 0; }
+
+/* ---- Byte-table BCH encoder state (src/ecc.vani): the 3328-byte table
+ * (256 x 13 bytes, built once) and 0 = not built / 1 = ready / 2 = disabled. */
+static int64_t *g_ecc_fast_table = 0;
+static uint32_t g_ecc_fast_state = 0;
+int64_t *dharafs_ecc_fast_table_get(void) { return g_ecc_fast_table; }
+int64_t dharafs_ecc_fast_table_set(int64_t *p) { g_ecc_fast_table = p; return 0; }
+uint32_t dharafs_ecc_fast_state_get(void) { return g_ecc_fast_state; }
+uint32_t dharafs_ecc_fast_state_set(uint32_t v) { g_ecc_fast_state = v; return 0; }
 
 /* ---- Snapshots / versioned rollback: 8 fixed slots, up to 32 name
  * bytes each. */
