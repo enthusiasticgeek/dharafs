@@ -381,6 +381,35 @@ fn test_snapshot_persist_load_do_not_leak() -> i64 {
   return 0;
 }
 
+// A stale directory-index entry (pointing at another file's record) must
+// not make a read return that other file's bytes: the read verifies the
+// record's path, rescans, and repairs the entry. Fails on the old code
+// (read returned "beta-data" for alpha.txt).
+fn test_stale_index_entry_does_not_return_other_file() -> i64 {
+  let _ = host_virtual_disk_reset();
+  let _ = host_fail_read_block(0 - 1);
+  assert force_tier3_reboot() == 0;
+  let _ = drain_recovery();
+  assert dharafs_append("alpha.txt", "alpha-data") == 0;
+  assert dharafs_append("beta.txt", "beta-data") == 0;
+  let alpha_blk: i64 = dharafs_find_latest_block("alpha.txt");
+  let beta_blk: i64 = dharafs_find_latest_block("beta.txt");
+  assert (alpha_blk > 0) && (beta_blk > 0) && (alpha_blk != beta_blk);
+  // Corrupt alpha's index entry to point at beta's record.
+  let pb: mut ref i64 = dharafs_alloc_bytes(32);
+  let pk: i64 = 0;
+  while pk < 9 { let _ = buf_write_byte(pb, pk as u32, str_byte_at("alpha.txt", pk) as u32); pk = pk + 1; }
+  let h: u32 = dharafs_dirindex_hash(pb, 0, 9);
+  let slot: i64 = dharafs_dirindex_find_slot(pb, 0, 9, h);
+  assert slot >= 0;
+  let _ = dirindex_set_block_at(slot as u32, beta_blk as u32);
+  let rb: mut ref i64 = dharafs_alloc_bytes(64);
+  assert dharafs_read("alpha.txt", rb) == 10;          // "alpha-data", not beta's 9 bytes
+  assert buf_read_byte(rb, 0 as u32) == (97 as u32);   // 'a'
+  assert dharafs_find_latest_block("alpha.txt") == alpha_blk;   // index repaired
+  return 0;
+}
+
 fn main() -> i64 {
   let _ = test_ecc_correction();
   let _ = test_ecc_parity_survives_crash();
@@ -393,6 +422,7 @@ fn main() -> i64 {
   let _ = test_ecc_fast_encoder_matches_reference();
   let _ = test_bitmap_persist_does_not_leak();
   let _ = test_snapshot_persist_load_do_not_leak();
+  let _ = test_stale_index_entry_does_not_return_other_file();
   let _ = dharafs_log_puts("DharaFS hardening-round test suite: PASS\n");
   return 0;
 }
