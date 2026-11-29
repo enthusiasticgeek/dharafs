@@ -194,7 +194,7 @@ fn dharafs_queue_submit_delete_raw(priority: u32, task_id: u32, path_buf: mut re
 // so the common case shouldn't require the caller to look those up
 // itself. The one function in this file with a real scheduler
 // dependency -- see this file's own header comment.
-#[bounded_stack(bytes = 3148)]
+#[bounded_stack(bytes = 3164)]
 fn dharafs_queue_submit(path: Str, data: Str) -> i64 {
   let path_len: i64 = str_len_bytes(path);
   let data_len: i64 = str_len_bytes(data);
@@ -259,7 +259,7 @@ fn dharafs_queue_pick_next() -> i64 {
 // to be called repeatedly by a consumer-owned background task until
 // it returns -1 (queue drained). Returns the FS op's own result
 // (0 = success, 1 = failure) or -1 if the queue was already empty.
-#[bounded_stack(bytes = 3028)]
+#[bounded_stack(bytes = 3060)]
 fn dharafs_queue_dispatch_one() -> i64 {
   let slot: i64 = dharafs_queue_pick_next();
   if slot < 0 {

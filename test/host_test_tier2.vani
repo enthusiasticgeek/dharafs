@@ -350,5 +350,49 @@ fn main() -> i64 {
   }
 
   let _ = dharafs_log_puts("DharaFS Tier 2 test suite: PASS\n");
+  // ---- 2026-11-28: per-block key state (ported from dhruvaos). Reads
+  // follow each block's metadata, not the on/off switch; a plaintext
+  // rewrite resets it; a v2 key rotates new writes (bit 31 marker) while
+  // primary-key blocks stay readable; a v2 block needs the v2 key. Fails on
+  // the old code (encrypted block read back as ciphertext once "off"). ----
+  {
+    let pa: mut ref i64 = dharafs_alloc_bytes(512);
+    let pb: mut ref i64 = dharafs_alloc_bytes(512);
+    let rb: mut ref i64 = dharafs_alloc_bytes(512);
+    let i: i64 = 0;
+    while i < 512 { let _ = buf_write_byte(pa, i as u32, ((i * 7 + 3) & 255) as u32); let _ = buf_write_byte(pb, i as u32, ((i * 11 + 5) & 255) as u32); i = i + 1; }
+    let _ = dharafs_crypto_set_enabled(1 as u32);
+    assert dharafs_block_write(3010, pa) == 0;                 // primary-key ciphertext
+    let _ = dharafs_crypto_set_enabled(0 as u32);
+    assert dharafs_block_read(3010, rb) == 0;                  // switch OFF: still decrypted
+    assert chacha20_bytes_equal(rb, pa, 512) == 1;
+    assert dharafs_block_write(3010, pb) == 0;                 // plaintext rewrite while OFF
+    assert dharafs_block_read(3010, rb) == 0;
+    assert chacha20_bytes_equal(rb, pb, 512) == 1;             // metadata reset: not "decrypted"
+    let raw: mut ref i64 = dharafs_alloc_bytes(512);
+    assert dharafs_block_read_raw(3010, raw) == 0;
+    assert chacha20_bytes_equal(raw, pb, 512) == 1;            // really plaintext on disk
+    // v2 key rotation
+    let k2: mut ref i64 = dharafs_crypto_key_v2_ptr();
+    i = 0;
+    while i < 32 { let _ = buf_write_byte(k2, i as u32, ((i * 13 + 9) & 255) as u32); i = i + 1; }
+    let _ = dharafs_crypto_key_v2_ready_set(1 as u32);
+    let _ = dharafs_crypto_set_enabled(1 as u32);
+    assert dharafs_block_write(3011, pa) == 0;                 // v2-key ciphertext
+    assert dharafs_block_write(3012, pb) == 0;
+    let _ = dharafs_crypto_set_enabled(0 as u32);
+    assert dharafs_block_read_raw(3011, raw) == 0;
+    assert chacha20_bytes_equal(raw, pa, 512) == 0;            // ciphertext on disk
+    assert dharafs_block_read(3011, rb) == 0;
+    assert chacha20_bytes_equal(rb, pa, 512) == 1;
+    assert dharafs_block_read(3002, rb) == 0;                  // earlier primary-key block still reads
+    let _ = dharafs_crypto_key_v2_ready_set(0 as u32);
+    assert dharafs_block_read(3011, rb) != 0;                  // v2 block needs the v2 key
+    let _ = dharafs_crypto_key_v2_ready_set(1 as u32);
+    assert dharafs_block_read(3012, rb) == 0;
+    assert chacha20_bytes_equal(rb, pb, 512) == 1;
+    let _ = dharafs_crypto_key_v2_ready_set(0 as u32);
+  }
+
   return 0;
 }

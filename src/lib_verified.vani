@@ -12,5 +12,8 @@ use "./verified_io.vani";
 
 // Media-encryption hook -- OPTIONAL, same contract as src/lib.vani.
 extern "C" fn dharafs_crypto_get_enabled() -> u32;
+// 2026-11-28: optional hooks; weak defaults in runtime/dharafs_runtime.c
+extern "C" fn dharafs_crypto_ever_get() -> u32;
+extern "C" fn dharafs_crypto_mark_plaintext(block_num: i64) -> i64;
 extern "C" fn dharafs_crypto_encrypt_block(block_num: i64, plaintext: mut ref i64, out_ciphertext: mut ref i64) -> i64;
 extern "C" fn dharafs_crypto_decrypt_block(block_num: i64, ciphertext: mut ref i64, out_plaintext: mut ref i64) -> i64;

@@ -287,7 +287,7 @@ struct DharaFsForwardScanResult {
 // hitting the iteration bound without finding blank space) returns
 // ok=0 rather than guess -- caller must fall back to the full
 // background scan (src/recovery.vani) in every one of those cases.
-#[bounded_stack(bytes = 2836)]
+#[bounded_stack(bytes = 2852)]
 fn dharafs_write_cursor_forward_scan(hint_next_block: u32, hint_next_seq: u32, max_blk: i64) -> DharaFsForwardScanResult {
   let buf: mut ref i64 = dharafs_sd_scratch_get();
   let blk: i64 = hint_next_block as i64;

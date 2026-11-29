@@ -169,7 +169,7 @@ fn dharafs_dirindex_snapshot_persist(generation: u32) -> i64 {
 // on loaded slots -- this package's own dirindex (src/core.vani) has
 // no LRU-eviction tracking (a separate, later DhruvaOS feature not in
 // scope for this round), so there's nothing to stamp.
-#[bounded_stack(bytes = 2752)]
+#[bounded_stack(bytes = 2768)]
 fn dharafs_dirindex_snapshot_load(expect_generation: u32) -> i64 {
   let header: mut ref i64 = dharafs_snap_buf(1 as u32);
   if dharafs_block_read(dharafs_dirindex_snapshot_header_block(), header) != 0 { return 0; }
@@ -235,7 +235,7 @@ fn dharafs_recovery_scan_budget_us() -> u32 { return 200000 as u32; }
 // (dharafs_badblock_is_marked) costs zero real I/O to skip, so
 // walking through a long already-classified run inside one call is
 // free and doesn't count against the budget.
-#[bounded_stack(bytes = 2872)]
+#[bounded_stack(bytes = 2888)]
 fn dharafs_recovery_scan_continue(buf: mut ref i64, budget_us: u32) -> i64 {
   if dharafs_recovery_active_get() == (0 as u32) {
     return 0;

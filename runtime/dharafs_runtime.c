@@ -209,3 +209,10 @@ int64_t snapshot_name_len_get_at(uint32_t i) { return g_snapshot_name_len[i % 8]
 int64_t snapshot_name_len_set_at(uint32_t i, uint32_t v) { g_snapshot_name_len[i % 8] = v; return 0; }
 int64_t snapshot_get_name_byte(uint32_t combined_index) { return g_snapshot_name_bytes[combined_index % (8 * 32)]; }
 int64_t snapshot_set_name_byte(uint32_t combined_index, uint32_t v) { g_snapshot_name_bytes[combined_index % (8 * 32)] = (uint8_t)v; return 0; }
+
+/* 2026-11-28: optional media-crypto hooks with WEAK defaults so existing
+ * consumers need no change. A build that links the media-crypto module
+ * gets the strong definitions (runtime/dharafs_media_crypto_runtime.c and
+ * src/media_crypto.vani). */
+__attribute__((weak)) uint32_t dharafs_crypto_ever_get(void) { return 0; }
+__attribute__((weak)) int64_t dharafs_crypto_mark_plaintext(int64_t block_num) { (void)block_num; return 0; }
