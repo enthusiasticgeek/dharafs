@@ -333,7 +333,8 @@ fn dharafs_default_mode() -> u32 {
 }
 
 #[bounded_stack(bytes = 108)]
-#[wcet(cycles = 58)]
+// 2026-12-01: honest estimate now that vani costs calls inside if/match/block expressions (they were charged a flat 5)
+#[wcet(cycles=100)]
 fn dharafs_check_permission(owner_uid: u32, owner_gid: u32, mode: u32, req_uid: u32, req_gid: u32, want_read: i64, want_write: i64, _want_exec: i64) -> i64 {
   if req_uid == (0 as u32) {
     return 1;
@@ -825,31 +826,37 @@ fn dharafs_attr_mask() -> u32 {
 }
 
 #[bounded_stack(bytes = 80)]
-#[wcet(cycles = 10)]
+// 2026-12-01: honest estimate now that vani costs calls inside if/match/block expressions (they were charged a flat 5)
+#[wcet(cycles=40)]
 fn dharafs_mode_is_immutable(mode: u32) -> i64 {
   return if (mode & dharafs_attr_immutable()) != (0 as u32) { 1 } else { 0 };
 }
 
 #[bounded_stack(bytes = 80)]
-#[wcet(cycles = 10)]
+// 2026-12-01: honest estimate now that vani costs calls inside if/match/block expressions (they were charged a flat 5)
+#[wcet(cycles=40)]
 fn dharafs_mode_is_append_only(mode: u32) -> i64 {
   return if (mode & dharafs_attr_append_only()) != (0 as u32) { 1 } else { 0 };
 }
 
 #[bounded_stack(bytes = 124)]
-#[wcet(cycles = 10)]
+// 2026-12-01: honest estimate now that vani costs calls inside if/match/block expressions (they were charged a flat 5)
+#[wcet(cycles=117)]
 fn dharafs_mode_blocks_delete(mode: u32) -> i64 {
   return if (dharafs_mode_is_immutable(mode) == 1) || (dharafs_mode_is_append_only(mode) == 1) { 1 } else { 0 };
 }
 
 #[bounded_stack(bytes = 124)]
-#[wcet(cycles = 21)]
+// 2026-12-01: 21 -> 51: honest estimate now that vani costs calls inside if/match/block expressions (they were charged a flat 5)
+#[wcet(cycles=51)]
 fn dharafs_mode_blocks_rename_source(mode: u32) -> i64 {
   return dharafs_mode_is_immutable(mode);
 }
 
 #[bounded_stack(bytes = 168)]
-#[wcet(cycles = 21)]
+// 2026-12-01: 21 -> 71: honest estimate now that vani costs calls inside if/match/block expressions (they were charged a flat 5)
+// 2026-12-01: 71 -> 128: honest estimate now that vani costs calls inside if/match/block expressions (they were charged a flat 5)
+#[wcet(cycles=128)]
 fn dharafs_mode_blocks_overwrite(mode: u32) -> i64 {
   return dharafs_mode_blocks_delete(mode);
 }

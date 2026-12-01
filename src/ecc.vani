@@ -348,34 +348,26 @@ fn dharafs_ecc_verify_on_read(block_num: i64, buf: mut ref i64) -> i64 {
     let fp: [u8; 32] = bch_zero32_bytes();
     let _ = dharafs_ecc_fast_parity(dharafs_ecc_fast_table_get(), buf, mut ref fp);
     let same: i64 = 1;
-    let q: i64 = 0;
-    while q < 13 {
+    for q from 0 to 13 {
       if (fp[q] as u32) != buf_read_byte(cache_buf, (off + 8 + q) as u32) { same = 0; }
-      q = q + 1;
     }
     if same == 1 {
       return 0;
     }
   }
   let plain: [u8; 512] = [0 as u8; 512];
-  let i: i64 = 0;
-  while i < 512 {
+  for i from 0 to 512 {
     plain[i] = buf_read_byte(buf, i as u32) as u8;
-    i = i + 1;
   }
   let parity: [u8; 32] = bch_zero32_bytes();
-  let pi: i64 = 0;
-  while pi < 24 {
+  for pi from 0 to 24 {
     parity[pi] = buf_read_byte(cache_buf, (off + 8 + pi) as u32) as u8;
-    pi = pi + 1;
   }
   let corrected: i64 = bch_decode_correct(mut ref plain, dharafs_ecc_param_data_bits(), mut ref parity, dharafs_ecc_param_parity_bits(),
                                           dharafs_ecc_param_prim_poly(), dharafs_ecc_param_m(), dharafs_ecc_param_t());
   if corrected > 0 {
-    let j: i64 = 0;
-    while j < 512 {
+    for j from 0 to 512 {
       let _ = buf_write_byte(buf, j as u32, plain[j] as u32);
-      j = j + 1;
     }
     let _ = dharafs_log_puts("DharaFS ECC: corrected a bit error\n");
     return 0;
@@ -397,8 +389,11 @@ fn dharafs_ecc_verify_on_read(block_num: i64, buf: mut ref i64) -> i64 {
 // potentially very slow -- see DhruvaOS's own history of this exact
 // bug). ECC correction is kept (it's a free, RAM-only decode).
 #[bounded_stack(bytes = 2148)]
-// 2026-12-01: 19 -> 6550: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
-#[wcet(cycles=6550)]
+// 2026-12-01: no #[wcet] -- this path runs the BCH decoder (kosh
+// bch_decode_correct: iterative Berlekamp-Massey/Chien search), which the
+// static cycle model cannot bound; measured ~140 ms per corrected block on
+// the Pi 1B. The 6550 budget it had was an artefact of the model charging
+// the decode (inside an if-expression) a flat 5 cycles.
 fn dharafs_block_read_once_with_ecc(block_num: i64, buf: mut ref i64) -> i64 {
   let result: i64 = dharafs_backend_read_block_once(block_num, buf);
   return if result == 0 { dharafs_ecc_verify_on_read(block_num, buf) } else { result };

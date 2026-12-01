@@ -89,7 +89,8 @@ fn dharafs_badblock_bitmap_load() -> i64 {
 // a scan that might classify many at once).
 // 2026-12-01: 76 -> 136: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
 #[bounded_stack(bytes=136)]
-#[wcet(cycles = 10)]
+// 2026-12-01: honest estimate now that vani costs calls inside if/match/block expressions (they were charged a flat 5)
+#[wcet(cycles=50)]
 fn ptr_to_u32_dfs(p: mut ref i64) -> u32 { return if dharafs_ptr_is_null(p) == (1 as u32) { 0 as u32 } else { 1 as u32 }; }
 // 2026-12-01: 1933 -> 2136: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
 #[bounded_stack(bytes=2136)]
