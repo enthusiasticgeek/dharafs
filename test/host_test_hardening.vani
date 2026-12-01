@@ -13,6 +13,8 @@
 //     --link-with test/host_stubs_tier1_crypto_stub.c
 
 use "../src/lib.vani";
+use "./host_stubs.vani";
+use "../runtime/dharafs_crypto_off.vani";
 
 // Test-only: wipes the in-memory "disk" (test/host_stubs.c) so each
 // scenario below that needs a genuinely blank device gets one, rather
@@ -26,7 +28,6 @@ use "../src/lib.vani";
 // diagnostic for a block nothing below is actually asserting on. This
 // is a test-harness-only artifact (never reachable on a genuine
 // reboot) -- every real assertion in this file still passes.
-extern "C" fn host_virtual_disk_reset() -> i64;
 
 // This simple, single-threaded test has no scheduler of its own to
 // drive the background Tier 3 scan periodically, so it just drives it
@@ -209,7 +210,6 @@ fn test_ecc_parity_survives_crash() -> i64 {
 // a record: the block must not be marked bad/empty, the failure must be
 // counted, compaction must refuse to judge liveness from that scan's
 // index, and once the block reads again the newest version is visible.
-extern "C" fn host_fail_read_block(block_num: i64) -> i64;
 // Simulated reboot that forces the Tier-3 exhaustive scan: the ECC RAM
 // cache is gone (as on a real reboot) and every checkpoint/write-cursor
 // slot is invalidated, so neither fast path applies.
@@ -263,7 +263,6 @@ fn test_scan_read_failure_does_not_hide_records() -> i64 {
 // every log block); absent-path lookups must cost no reads at all; and every
 // file must read back, on the same boot and after a clean-shutdown reboot
 // (Tier-1 snapshot path).
-extern "C" fn host_read_count() -> i64;
 fn perf_name(i: i64, out: mut ref i64) -> i64 {
   let _ = buf_write_byte(out, 0 as u32, 102 as u32);  // 'f'
   let _ = buf_write_byte(out, 1 as u32, (48 + (i / 100) % 10) as u32);
@@ -350,7 +349,6 @@ fn test_ecc_fast_encoder_matches_reference() -> i64 {
 
 // Leak regression: persisting the bad-block bitmap (which every clear of a
 // marked block does) must not allocate per call.
-extern "C" fn host_alloc_count() -> i64;
 fn test_bitmap_persist_does_not_leak() -> i64 {
   let _ = dharafs_badblock_mark(100);
   let _ = dharafs_badblock_clear(100);   // first persist may allocate its scratch once

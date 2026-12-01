@@ -40,40 +40,8 @@
 
 use "./core.vani";
 
-extern "C" fn current_eff_prio() -> u32;
-extern "C" fn current_task_get() -> u32;
 
-extern "C" fn fsqueue_path_scratch_get() -> mut ref i64;
-extern "C" fn fsqueue_data_scratch_get() -> mut ref i64;
 
-extern "C" fn fsqueue_valid_get_at(index: u32) -> i64;
-extern "C" fn fsqueue_valid_set_at(index: u32, value: u32) -> i64;
-extern "C" fn fsqueue_priority_get_at(index: u32) -> i64;
-extern "C" fn fsqueue_priority_set_at(index: u32, value: u32) -> i64;
-extern "C" fn fsqueue_task_id_get_at(index: u32) -> i64;
-extern "C" fn fsqueue_task_id_set_at(index: u32, value: u32) -> i64;
-extern "C" fn fsqueue_op_type_get_at(index: u32) -> i64;
-extern "C" fn fsqueue_op_type_set_at(index: u32, value: u32) -> i64;
-extern "C" fn fsqueue_path_len_get_at(index: u32) -> i64;
-extern "C" fn fsqueue_path_len_set_at(index: u32, value: u32) -> i64;
-extern "C" fn fsqueue_data_len_get_at(index: u32) -> i64;
-extern "C" fn fsqueue_data_len_set_at(index: u32, value: u32) -> i64;
-extern "C" fn fsqueue_owner_uid_get_at(index: u32) -> i64;
-extern "C" fn fsqueue_owner_uid_set_at(index: u32, value: u32) -> i64;
-extern "C" fn fsqueue_owner_gid_get_at(index: u32) -> i64;
-extern "C" fn fsqueue_owner_gid_set_at(index: u32, value: u32) -> i64;
-extern "C" fn fsqueue_mode_get_at(index: u32) -> i64;
-extern "C" fn fsqueue_mode_set_at(index: u32, value: u32) -> i64;
-extern "C" fn fsqueue_seq_get_at(index: u32) -> i64;
-extern "C" fn fsqueue_seq_set_at(index: u32, value: u32) -> i64;
-extern "C" fn fsqueue_result_get_at(index: u32) -> i64;
-extern "C" fn fsqueue_result_set_at(index: u32, value: u32) -> i64;
-extern "C" fn fsqueue_next_seq_get() -> i64;
-extern "C" fn fsqueue_next_seq_set(value: u32) -> i64;
-extern "C" fn fsqueue_get_path_byte(combined_index: u32) -> i64;
-extern "C" fn fsqueue_set_path_byte(combined_index: u32, value: u32) -> i64;
-extern "C" fn fsqueue_get_data_byte(combined_index: u32) -> i64;
-extern "C" fn fsqueue_set_data_byte(combined_index: u32, value: u32) -> i64;
 
 #[bounded_stack(bytes = 40)]
 #[wcet(cycles = 6)]
@@ -85,7 +53,8 @@ fn fsqueue_max_data_bytes() -> i64 { return 448; } // must match dharafs_block_p
 #[wcet(cycles = 6)]
 fn fsqueue_max_path_bytes() -> i64 { return 32; }
 
-#[bounded_stack(bytes = 96)]
+// 2026-12-01: 96 -> 200: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=200)]
 fn dharafs_queue_reset() -> i64 {
   let i: i64 = 0;
   while i < fsqueue_max_slots() {
@@ -96,7 +65,8 @@ fn dharafs_queue_reset() -> i64 {
   return 0;
 }
 
-#[bounded_stack(bytes = 104)]
+// 2026-12-01: 104 -> 160: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=160)]
 fn dharafs_queue_find_free_slot() -> i64 {
   let i: i64 = 0;
   while i < fsqueue_max_slots() {
@@ -116,7 +86,8 @@ fn dharafs_queue_find_free_slot() -> i64 {
 // dropped for the caller -- -1 tells them to fall back to calling
 // dharafs_append_raw directly, exactly what every existing call site
 // still does.
-#[bounded_stack(bytes = 272)]
+// 2026-12-01: 272 -> 344: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=344)]
 fn dharafs_queue_submit_write_raw(priority: u32, task_id: u32, path_buf: mut ref i64, path_len: i64, data_buf: mut ref i64, data_len: i64, owner_uid: u32, owner_gid: u32, mode: u32) -> i64 {
   if (path_len <= 0) || (path_len > fsqueue_max_path_bytes()) {
     return 0 - 1;
@@ -158,7 +129,8 @@ fn dharafs_queue_submit_write_raw(priority: u32, task_id: u32, path_buf: mut ref
 
 // Same as dharafs_queue_submit_write_raw, but for a delete (tombstone)
 // request -- mirrors dharafs_delete_raw's own argument shape.
-#[bounded_stack(bytes = 216)]
+// 2026-12-01: 216 -> 280: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=280)]
 fn dharafs_queue_submit_delete_raw(priority: u32, task_id: u32, path_buf: mut ref i64, path_len: i64) -> i64 {
   if (path_len <= 0) || (path_len > fsqueue_max_path_bytes()) {
     return 0 - 1;
@@ -229,7 +201,8 @@ fn dharafs_queue_submit(path: Str, data: Str) -> i64 {
 // own scheduler convention), oldest submission (seq) breaking ties --
 // FIFO fairness among equal-priority requests rather than an
 // arbitrary/undefined tie order. -1 if the queue is empty.
-#[bounded_stack(bytes = 144)]
+// 2026-12-01: 144 -> 200: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=200)]
 fn dharafs_queue_pick_next() -> i64 {
   let best: i64 = 0 - 1;
   let best_priority: u32 = 0 as u32;
@@ -296,7 +269,8 @@ fn dharafs_queue_dispatch_one() -> i64 {
   return result;
 }
 
-#[bounded_stack(bytes = 112)]
+// 2026-12-01: 112 -> 168: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=168)]
 fn dharafs_queue_pending_count() -> i64 {
   let count: i64 = 0;
   let i: i64 = 0;

@@ -18,23 +18,12 @@
 // reproduces the OLD always-blocking-but-complete behavior -- zero
 // regression for a simple consumer, new capability for one that
 // cares about bounded boot cost.
-extern "C" fn dharafs_backend_now_us() -> u32;
 
 // RAM-only recovery-progress state (runtime/dharafs_hardening_
 // runtime.c) -- deliberately never persisted: a restart mid-scan just
 // restarts the scan cleanly (dharafs_init re-arms it from scratch),
 // which is correct and wear-neutral (pure RAM bookkeeping, zero new
 // writes) rather than a bug to work around.
-extern "C" fn dharafs_recovery_active_get() -> u32;
-extern "C" fn dharafs_recovery_active_set(v: u32) -> u32;
-extern "C" fn dharafs_recovery_scan_cursor_get() -> u32;
-extern "C" fn dharafs_recovery_scan_cursor_set(v: u32) -> u32;
-extern "C" fn dharafs_recovery_read_fail_get() -> u32;
-extern "C" fn dharafs_recovery_read_fail_set(v: u32) -> u32;
-extern "C" fn dharafs_recovery_next_free_blk_found_get() -> u32;
-extern "C" fn dharafs_recovery_next_free_blk_found_set(v: u32) -> u32;
-extern "C" fn dharafs_recovery_highest_seq_found_get() -> u32;
-extern "C" fn dharafs_recovery_highest_seq_found_set(v: u32) -> u32;
 
 // This package's own log region upper bound (src/core.vani's own
 // dharafs_init uses the same value) -- shared here so the recovery
@@ -77,15 +66,15 @@ fn dharafs_dirindex_snapshot_block_for(slot: i64) -> i64 {
   return dharafs_dirindex_snapshot_data_base() + (slot / dharafs_dirindex_snapshot_slots_per_block());
 }
 
-extern "C" fn dharafs_snap_buf_get(which: u32) -> mut ref i64;
-extern "C" fn dharafs_snap_buf_set(which: u32, p: mut ref i64) -> i64;
 
 // Persistent snapshot buffers (0 = data, 1 = header), allocated once. The
 // persist and load paths allocated fresh 512 B buffers on every call, and
 // the allocator never frees -- a leak on every shutdown/reboot persist and
 // every (re)load. Same pattern as dharafs_bb_persist_scratch.
-#[bounded_stack(bytes = 120)]
-#[wcet(cycles = 55)]
+// 2026-12-01: 120 -> 216: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=216)]
+// 2026-12-01: 55 -> 860: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=860)]
 fn dharafs_snap_buf(which: u32) -> mut ref i64 {
   if ptr_to_u32_dfs(dharafs_snap_buf_get(which)) == (0 as u32) {
     let _ = dharafs_snap_buf_set(which, dharafs_alloc_bytes(512));
@@ -105,7 +94,8 @@ fn dharafs_snap_buf(which: u32) -> mut ref i64 {
 // every entry fit -- only then does Tier-1 boot treat it as complete. A
 // partial snapshot is still correct to load (entries are accurate; misses
 // fall back to the log scan).
-#[bounded_stack(bytes = 2077)]
+// 2026-12-01: 2077 -> 2288: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=2288)]
 fn dharafs_dirindex_snapshot_persist(generation: u32) -> i64 {
   let scratch: mut ref i64 = dharafs_snap_buf(0 as u32);
   let per_blk: i64 = 12;

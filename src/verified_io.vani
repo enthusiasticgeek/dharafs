@@ -26,9 +26,6 @@
 use "./crypto.vani";
 use "./core.vani";
 
-extern "C" fn dharafs_verified_companion_scratch_get() -> mut ref i64;
-extern "C" fn dharafs_verified_digest_a_scratch_get() -> mut ref i64;
-extern "C" fn dharafs_verified_digest_b_scratch_get() -> mut ref i64;
 
 // Writes `path` normally, then a SHA-256 digest of its data under the
 // companion path above. Both writes use the given owner/mode -- the

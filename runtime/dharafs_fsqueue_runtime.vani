@@ -1,0 +1,58 @@
+// dharafs_fsqueue_runtime.vani -- FS request queue slots (src/fsqueue.vani): 8 slots
+//
+// 2026-12-01: ported from runtime/dharafs_fsqueue_runtime.c (deleted). DharaFS is written
+// in vani end to end: state lives in `static` storage, buffers are
+// handed out with addr_ref, byte access goes through ref_addr + the
+// mmio_read/write builtins.
+
+static FSQ_VARS: [u8; 8];
+const V_FSQ_NEXT_SEQ: i64 = 0;
+fn fsq_r(o: i64) -> u32 { return mmio_read_u32(FSQ_VARS + o); }
+fn fsq_w(o: i64, v: u32) -> u32 { let _ = mmio_write_u32(FSQ_VARS + o, v); return 0 as u32; }
+
+static FSQUEUE_VALID_STORE: [u8; 32];
+fn fsqueue_valid_get_at(index: u32) -> i64 { return mmio_read_u32(FSQUEUE_VALID_STORE + ((index % (8 as u32)) as i64) * 4) as i64; }
+fn fsqueue_valid_set_at(index: u32, value: u32) -> i64 { let _ = mmio_write_u32(FSQUEUE_VALID_STORE + ((index % (8 as u32)) as i64) * 4, value); return 0; }
+static FSQUEUE_PRIORITY_STORE: [u8; 32];
+fn fsqueue_priority_get_at(index: u32) -> i64 { return mmio_read_u32(FSQUEUE_PRIORITY_STORE + ((index % (8 as u32)) as i64) * 4) as i64; }
+fn fsqueue_priority_set_at(index: u32, value: u32) -> i64 { let _ = mmio_write_u32(FSQUEUE_PRIORITY_STORE + ((index % (8 as u32)) as i64) * 4, value); return 0; }
+static FSQUEUE_TASK_ID_STORE: [u8; 32];
+fn fsqueue_task_id_get_at(index: u32) -> i64 { return mmio_read_u32(FSQUEUE_TASK_ID_STORE + ((index % (8 as u32)) as i64) * 4) as i64; }
+fn fsqueue_task_id_set_at(index: u32, value: u32) -> i64 { let _ = mmio_write_u32(FSQUEUE_TASK_ID_STORE + ((index % (8 as u32)) as i64) * 4, value); return 0; }
+static FSQUEUE_OP_TYPE_STORE: [u8; 32];
+fn fsqueue_op_type_get_at(index: u32) -> i64 { return mmio_read_u32(FSQUEUE_OP_TYPE_STORE + ((index % (8 as u32)) as i64) * 4) as i64; }
+fn fsqueue_op_type_set_at(index: u32, value: u32) -> i64 { let _ = mmio_write_u32(FSQUEUE_OP_TYPE_STORE + ((index % (8 as u32)) as i64) * 4, value); return 0; }
+static FSQUEUE_PATH_LEN_STORE: [u8; 32];
+fn fsqueue_path_len_get_at(index: u32) -> i64 { return mmio_read_u32(FSQUEUE_PATH_LEN_STORE + ((index % (8 as u32)) as i64) * 4) as i64; }
+fn fsqueue_path_len_set_at(index: u32, value: u32) -> i64 { let _ = mmio_write_u32(FSQUEUE_PATH_LEN_STORE + ((index % (8 as u32)) as i64) * 4, value); return 0; }
+static FSQUEUE_DATA_LEN_STORE: [u8; 32];
+fn fsqueue_data_len_get_at(index: u32) -> i64 { return mmio_read_u32(FSQUEUE_DATA_LEN_STORE + ((index % (8 as u32)) as i64) * 4) as i64; }
+fn fsqueue_data_len_set_at(index: u32, value: u32) -> i64 { let _ = mmio_write_u32(FSQUEUE_DATA_LEN_STORE + ((index % (8 as u32)) as i64) * 4, value); return 0; }
+static FSQUEUE_OWNER_UID_STORE: [u8; 32];
+fn fsqueue_owner_uid_get_at(index: u32) -> i64 { return mmio_read_u32(FSQUEUE_OWNER_UID_STORE + ((index % (8 as u32)) as i64) * 4) as i64; }
+fn fsqueue_owner_uid_set_at(index: u32, value: u32) -> i64 { let _ = mmio_write_u32(FSQUEUE_OWNER_UID_STORE + ((index % (8 as u32)) as i64) * 4, value); return 0; }
+static FSQUEUE_OWNER_GID_STORE: [u8; 32];
+fn fsqueue_owner_gid_get_at(index: u32) -> i64 { return mmio_read_u32(FSQUEUE_OWNER_GID_STORE + ((index % (8 as u32)) as i64) * 4) as i64; }
+fn fsqueue_owner_gid_set_at(index: u32, value: u32) -> i64 { let _ = mmio_write_u32(FSQUEUE_OWNER_GID_STORE + ((index % (8 as u32)) as i64) * 4, value); return 0; }
+static FSQUEUE_MODE_STORE: [u8; 32];
+fn fsqueue_mode_get_at(index: u32) -> i64 { return mmio_read_u32(FSQUEUE_MODE_STORE + ((index % (8 as u32)) as i64) * 4) as i64; }
+fn fsqueue_mode_set_at(index: u32, value: u32) -> i64 { let _ = mmio_write_u32(FSQUEUE_MODE_STORE + ((index % (8 as u32)) as i64) * 4, value); return 0; }
+static FSQUEUE_SEQ_STORE: [u8; 32];
+fn fsqueue_seq_get_at(index: u32) -> i64 { return mmio_read_u32(FSQUEUE_SEQ_STORE + ((index % (8 as u32)) as i64) * 4) as i64; }
+fn fsqueue_seq_set_at(index: u32, value: u32) -> i64 { let _ = mmio_write_u32(FSQUEUE_SEQ_STORE + ((index % (8 as u32)) as i64) * 4, value); return 0; }
+static FSQUEUE_RESULT_STORE: [u8; 32];
+fn fsqueue_result_get_at(index: u32) -> i64 { return mmio_read_u32(FSQUEUE_RESULT_STORE + ((index % (8 as u32)) as i64) * 4) as i64; }
+fn fsqueue_result_set_at(index: u32, value: u32) -> i64 { let _ = mmio_write_u32(FSQUEUE_RESULT_STORE + ((index % (8 as u32)) as i64) * 4, value); return 0; }
+fn fsqueue_next_seq_get() -> i64 { return fsq_r(V_FSQ_NEXT_SEQ) as i64; }
+fn fsqueue_next_seq_set(value: u32) -> i64 { let _ = fsq_w(V_FSQ_NEXT_SEQ, value); return 0; }
+static FSQUEUE_PATH_BYTES_STORE: [u8; 256];
+fn fsqueue_get_path_byte(combined_index: u32) -> i64 { return mmio_read_u8(FSQUEUE_PATH_BYTES_STORE + ((combined_index % (256 as u32)) as i64)) as i64; }
+fn fsqueue_set_path_byte(combined_index: u32, value: u32) -> i64 { let _ = mmio_write_u8(FSQUEUE_PATH_BYTES_STORE + ((combined_index % (256 as u32)) as i64), (value & (0xFF as u32)) as u8); return 0; }
+static FSQUEUE_DATA_BYTES_STORE: [u8; 3584];
+fn fsqueue_get_data_byte(combined_index: u32) -> i64 { return mmio_read_u8(FSQUEUE_DATA_BYTES_STORE + ((combined_index % (3584 as u32)) as i64)) as i64; }
+fn fsqueue_set_data_byte(combined_index: u32, value: u32) -> i64 { let _ = mmio_write_u8(FSQUEUE_DATA_BYTES_STORE + ((combined_index % (3584 as u32)) as i64), (value & (0xFF as u32)) as u8); return 0; }
+static FSQUEUE_PATH_SCRATCH_STORE: [u8; 32];   // scratch: 32 bytes
+fn fsqueue_path_scratch_get() -> mut ref i64 { return addr_ref(FSQUEUE_PATH_SCRATCH_STORE); }
+
+static FSQUEUE_DATA_SCRATCH_STORE: [u8; 448];   // scratch: 448 bytes
+fn fsqueue_data_scratch_get() -> mut ref i64 { return addr_ref(FSQUEUE_DATA_SCRATCH_STORE); }

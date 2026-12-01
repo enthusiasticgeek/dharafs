@@ -1,0 +1,23 @@
+// runtime/dharafs_crypto_off.vani -- the media-encryption hooks for a
+// build WITHOUT media encryption (entry points lib.vani, lib_queued.vani,
+// lib_verified.vani): encryption off, never used, blocks pass through
+// unchanged. 2026-12-01: replaces test/host_stubs_tier1_crypto_stub.c
+// plus the weak C defaults in runtime/dharafs_runtime.c. A consumer that
+// brings its own encryption defines these five functions instead.
+fn dharafs_crypto_get_enabled() -> u32 { return 0 as u32; }
+fn dharafs_crypto_ever_get() -> u32 { return 0 as u32; }
+fn dharafs_crypto_mark_plaintext(_block_num: i64) -> i64 { return 0; }
+fn dharafs_crypto_off_copy(dst: mut ref i64, src: mut ref i64) -> i64 {
+  let d: i64 = ref_addr(dst);
+  let s: i64 = ref_addr(src);
+  for w from 0 to 128 {
+    let _ = mmio_write_u32(d + (w as i64) * 4, mmio_read_u32(s + (w as i64) * 4));
+  }
+  return 0;
+}
+fn dharafs_crypto_encrypt_block(_block_num: i64, plaintext: mut ref i64, out_ciphertext: mut ref i64) -> i64 {
+  return dharafs_crypto_off_copy(out_ciphertext, plaintext);
+}
+fn dharafs_crypto_decrypt_block(_block_num: i64, ciphertext: mut ref i64, out_plaintext: mut ref i64) -> i64 {
+  return dharafs_crypto_off_copy(out_plaintext, ciphertext);
+}

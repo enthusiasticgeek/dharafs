@@ -1,0 +1,88 @@
+// test/host_stubs.vani -- the consumer-provided seams DharaFS's host
+// tests run against: an in-memory block device, an allocator, a log sink
+// and a clock. 2026-12-01: was test/host_stubs.c (deleted). A real
+// consumer writes its own (DhruvaOS: SD card, kernel heap, UART).
+//
+// The only C here is the C library's own putchar/clock (the host OS
+// interface), declared below.
+
+extern "C" fn putchar(c: i32) -> i32;
+extern "C" fn clock() -> i64;   // CPU time; CLOCKS_PER_SEC is 1000000 on Linux, i.e. microseconds
+
+const HOST_DISK_BLOCKS: i64 = 4480;
+const HOST_DISK_BLOCK_BYTES: i64 = 512;
+static HOST_DISK: [u8; 2293760];          // HOST_DISK_BLOCKS x 512
+static HOST_STATE: [u8; 32];              // +0 fail_read_block (i64, -1 = none), +8 read count, +16 alloc count, +24 arena used
+const HOST_ARENA_BYTES: i64 = 67108864;
+static HOST_ARENA: [u8; 67108864];        // bump allocator: zeroed, never freed (calloc semantics)
+
+fn host_get(o: i64) -> i64 { return (mmio_read_u32(HOST_STATE + o) as i64) | ((mmio_read_u32(HOST_STATE + o + 4) as i64) << 32); }
+fn host_set(o: i64, v: i64) -> i64 {
+  let _ = mmio_write_u32(HOST_STATE + o, (v & 0xFFFFFFFF) as u32);
+  return mmio_write_u32(HOST_STATE + o + 4, ((v >> 32) & 0xFFFFFFFF) as u32);
+}
+
+// state starts all-zero; "no failing block" is -1, stored as fail+1
+fn host_fail_read_block(block_num: i64) -> i64 { return host_set(0, block_num + 1); }
+fn host_read_count() -> i64 { return host_get(8); }
+fn host_alloc_count() -> i64 { return host_get(16); }
+
+// one 512-byte block (const-bounded loop: library functions with WCET
+// budgets call these seams)
+fn host_copy_block(dst: i64, src: i64) -> i64 {
+  for w from 0 to 128 {
+    let _ = mmio_write_u32(dst + (w as i64) * 4, mmio_read_u32(src + (w as i64) * 4));
+  }
+  return 0;
+}
+
+fn dharafs_backend_read_block(block_num: i64, buf: mut ref i64) -> i64 {
+  if (block_num < 0) || (block_num >= HOST_DISK_BLOCKS) { return 0 - 1; }
+  if block_num + 1 == host_get(0) { return 0 - 1; }
+  let _ = host_set(8, host_get(8) + 1);
+  return host_copy_block(ref_addr(buf), HOST_DISK + block_num * HOST_DISK_BLOCK_BYTES);
+}
+fn dharafs_backend_write_block(block_num: i64, buf: mut ref i64) -> i64 {
+  if (block_num < 0) || (block_num >= HOST_DISK_BLOCKS) { return 0 - 1; }
+  return host_copy_block(HOST_DISK + block_num * HOST_DISK_BLOCK_BYTES, ref_addr(buf));
+}
+fn dharafs_backend_read_block_once(block_num: i64, buf: mut ref i64) -> i64 {
+  return dharafs_backend_read_block(block_num, buf);
+}
+fn host_virtual_disk_reset() -> i64 {
+  for w from 0 to 573440 {
+    let _ = mmio_write_u32(HOST_DISK + (w as i64) * 4, 0 as u32);
+  }
+  return 0;
+}
+
+fn dharafs_alloc_bytes(n: i64) -> mut ref i64 {
+  let _ = host_set(16, host_get(16) + 1);
+  let used: i64 = (host_get(24) + 15) & (0 - 16);
+  if (n < 0) || (used + n > HOST_ARENA_BYTES) {
+    print("host_stubs: allocator arena exhausted");
+    return addr_ref(0);
+  }
+  let _ = host_set(24, used + n);
+  return addr_ref(HOST_ARENA + used);
+}
+
+fn dharafs_log_puts(s: Str) -> i64 {
+  let n: i64 = str_len_bytes(s);
+  for i from 0 to 4096 {
+    if (i as i64) < n { let _ = putchar(str_byte_at(s, i as i64) as i32); }
+  }
+  return 0;
+}
+fn dharafs_log_putc(c: i64) -> i64 {
+  let _ = putchar((c & 0xFF) as i32);
+  return 0;
+}
+fn dharafs_log_put_hex32(v: u32) -> i64 {
+  for k from 0 to 8 {
+    let nib: i64 = ((v >> ((28 - (k as i64) * 4) as u32)) & (0xF as u32)) as i64;
+    let _ = putchar((if nib < 10 { 48 + nib } else { 87 + nib }) as i32);
+  }
+  return 0;
+}
+fn dharafs_backend_now_us() -> u32 { return (clock() & 0xFFFFFFFF) as u32; }

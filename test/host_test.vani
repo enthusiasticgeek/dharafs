@@ -9,6 +9,8 @@
 //     --link-with runtime/dharafs_runtime.c --link-with test/host_stubs.c
 
 use "../src/lib.vani";
+use "./host_stubs.vani";
+use "../runtime/dharafs_crypto_off.vani";
 
 fn main() -> i64 {
   let init_status: i64 = dharafs_init();

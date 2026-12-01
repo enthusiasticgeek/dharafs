@@ -23,23 +23,14 @@
 
 use "./buf_primitives.vani";
 
-extern "C" fn sha256_h_scratch_get() -> mut ref i64;
-extern "C" fn sha256_k_scratch_get() -> mut ref i64;
-extern "C" fn sha256_w_scratch_get() -> mut ref i64;
-extern "C" fn sha256_padded_scratch_get() -> mut ref i64;
 
-extern "C" fn hmac_key_block_ptr() -> mut ref i64;
-extern "C" fn hmac_msg_scratch_ptr() -> mut ref i64;
-extern "C" fn hmac_inner_hash_ptr() -> mut ref i64;
 
-extern "C" fn pbkdf2_salt_ctr_ptr() -> mut ref i64;
-extern "C" fn pbkdf2_u_ptr() -> mut ref i64;
-extern "C" fn pbkdf2_t_ptr() -> mut ref i64;
 
 // ---- SHA-256 (FIPS 180-4) ----
 
 #[bounded_stack(bytes = 52)]
-#[wcet(cycles = 21)]
+// 2026-12-01: 21 -> 30: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=30)]
 fn sha256_wrap_add32(a: u32, b: u32) -> u32 {
   let wide: i64 = (a as i64) + (b as i64);
   return (wide & 4294967295) as u32;
@@ -53,8 +44,10 @@ fn sha256_rotr32(x: u32, n: u32) -> u32 {
 
 // The 64 round constants: first 32 bits of the fractional parts of the
 // cube roots of the first 64 primes (FIPS 180-4 section 4.2.2).
-#[bounded_stack(bytes = 80)]
-#[wcet(cycles = 774)]
+// 2026-12-01: 80 -> 160: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=160)]
+// 2026-12-01: 774 -> 10290: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=10290)]
 fn sha256_k_init(k: mut ref i64) -> i64 {
   let _ = buf_write_u32(k, 0 as u32, 0x428a2f98 as u32);
   let _ = buf_write_u32(k, 4 as u32, 0x71374491 as u32);
@@ -123,8 +116,10 @@ fn sha256_k_init(k: mut ref i64) -> i64 {
   return 0;
 }
 
-#[bounded_stack(bytes = 72)]
-#[wcet(cycles = 134)]
+// 2026-12-01: 72 -> 152: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=152)]
+// 2026-12-01: 134 -> 1470: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=1470)]
 fn sha256_h_init() -> i64 {
   let _ = buf_write_u32(sha256_h_scratch_get(), 0 as u32, 0x6a09e667 as u32);
   let _ = buf_write_u32(sha256_h_scratch_get(), 4 as u32, 0xbb67ae85 as u32);
@@ -141,8 +136,10 @@ fn sha256_h_init() -> i64 {
 // buf_read_u32/buf_write_u32 (native little-endian) -- so message-
 // block parsing and digest-byte output both go through explicit
 // big-endian byte packing here.
-#[bounded_stack(bytes = 100)]
-#[wcet(cycles = 94)]
+// 2026-12-01: 100 -> 168: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=168)]
+// 2026-12-01: 94 -> 240: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=240)]
 fn sha256_read_be32(buf: mut ref i64, off: i64) -> u32 {
   let b0: u32 = buf_read_byte(buf, off as u32);
   let b1: u32 = buf_read_byte(buf, (off + 1) as u32);
@@ -151,8 +148,10 @@ fn sha256_read_be32(buf: mut ref i64, off: i64) -> u32 {
   return (b0 << (24 as u32)) | (b1 << (16 as u32)) | (b2 << (8 as u32)) | b3;
 }
 
-#[bounded_stack(bytes = 92)]
-#[wcet(cycles = 117)]
+// 2026-12-01: 92 -> 160: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=160)]
+// 2026-12-01: 117 -> 310: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=310)]
 fn sha256_write_be32(buf: mut ref i64, off: i64, v: u32) -> i64 {
   let _ = buf_write_byte(buf, off as u32, (v >> (24 as u32)) & (255 as u32));
   let _ = buf_write_byte(buf, (off + 1) as u32, (v >> (16 as u32)) & (255 as u32));
@@ -169,7 +168,8 @@ fn sha256_write_be32(buf: mut ref i64, off: i64, v: u32) -> i64 {
 // hardening (see kernel_main.vani's own comment history), kept intact
 // here rather than "simplified" back to holding them live, since that
 // exact shape was the fix for two real, hard-to-reproduce crashes.
-#[bounded_stack(bytes = 336)]
+// 2026-12-01: 336 -> 424: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=424)]
 fn sha256_compress(msg: mut ref i64, block_off: i64) -> i64 {
   let i: i64 = 0;
   while i < 16 {
@@ -250,7 +250,8 @@ fn sha256_compress(msg: mut ref i64, block_off: i64) -> i64 {
 // anything -- is exactly the kind of footgun "should not break in any
 // case" rules out. 64 constant word writes is immeasurable next to
 // the 64-round compression this function already does per block.
-#[bounded_stack(bytes = 540)]
+// 2026-12-01: 540 -> 648: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=648)]
 fn sha256_hash(msg: mut ref i64, msg_len: i64, out: mut ref i64) -> i64 {
   if msg_len > 4096 {
     return 0 - 1;
@@ -301,7 +302,8 @@ fn sha256_hash(msg: mut ref i64, msg_len: i64, out: mut ref i64) -> i64 {
   return 0;
 }
 
-#[bounded_stack(bytes = 120)]
+// 2026-12-01: 120 -> 184: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=184)]
 fn sha256_bytes_equal(a: mut ref i64, b: mut ref i64, n: i64) -> i64 {
   let i: i64 = 0;
   while i < n {
@@ -315,7 +317,8 @@ fn sha256_bytes_equal(a: mut ref i64, b: mut ref i64, n: i64) -> i64 {
 
 // ---- HMAC-SHA256 (RFC 2104) ----
 
-#[bounded_stack(bytes = 748)]
+// 2026-12-01: 748 -> 880: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=880)]
 fn hmac_sha256(key: mut ref i64, key_len: i64, msg: mut ref i64, msg_len: i64, out: mut ref i64) -> i64 {
   if msg_len > 64 {
     return 0 - 1;
@@ -366,7 +369,8 @@ fn hmac_sha256(key: mut ref i64, key_len: i64, msg: mut ref i64, msg_len: i64, o
   return 0;
 }
 
-#[bounded_stack(bytes = 120)]
+// 2026-12-01: 120 -> 184: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=184)]
 fn hmac_sha256_bytes_equal(a: mut ref i64, b: mut ref i64, n: i64) -> i64 {
   let i: i64 = 0;
   while i < n {
@@ -387,7 +391,8 @@ fn hmac_sha256_bytes_equal(a: mut ref i64, b: mut ref i64, n: i64) -> i64 {
 // (pbkdf2_salt_ctr's own 36-byte scratch size: 32-byte salt + 4-byte
 // block-index counter).
 
-#[bounded_stack(bytes = 956)]
+// 2026-12-01: 956 -> 1104: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=1104)]
 fn pbkdf2_hmac_sha256(password: mut ref i64, password_len: i64, salt: mut ref i64, salt_len: i64, iterations: i64, out: mut ref i64) -> i64 {
   if salt_len > 32 {
     return 0 - 1;
@@ -449,8 +454,10 @@ fn chacha20_rotl32(x: u32, n: u32) -> u32 {
 // Operates on `state`, a 16-word (64-byte) buffer, indices a/b/c/d
 // selecting which 4 of the 16 words this quarter round mixes (RFC
 // 8439 section 2.2).
-#[bounded_stack(bytes = 188)]
-#[wcet(cycles = 410)]
+// 2026-12-01: 188 -> 264: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=264)]
+// 2026-12-01: 410 -> 1520: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=1520)]
 fn chacha20_quarter_round(state: mut ref i64, a: i64, b: i64, c: i64, d: i64) -> i64 {
   let av: u32 = buf_read_u32(state, (a * 4) as u32);
   let bv: u32 = buf_read_u32(state, (b * 4) as u32);
@@ -487,7 +494,8 @@ fn chacha20_quarter_round(state: mut ref i64, a: i64, b: i64, c: i64, d: i64) ->
 // buf_read_u32/buf_write_u32's native little-endian byte order already
 // matches the spec exactly -- no explicit byte-order handling needed,
 // unlike SHA-256 above.
-#[bounded_stack(bytes = 372)]
+// 2026-12-01: 372 -> 464: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=464)]
 fn chacha20_block(key: mut ref i64, counter: u32, nonce: mut ref i64, state_buf: mut ref i64, working_buf: mut ref i64, out: mut ref i64) -> i64 {
   let _ = buf_write_u32(state_buf, 0 as u32, 0x61707865 as u32);
   let _ = buf_write_u32(state_buf, 4 as u32, 0x3320646e as u32);
@@ -548,7 +556,8 @@ fn chacha20_block(key: mut ref i64, counter: u32, nonce: mut ref i64, state_buf:
 // construction below, since block 0 is reserved for Poly1305 key
 // derivation). `keystream_buf` is a 64-byte scratch for one block's
 // worth of keystream bytes.
-#[bounded_stack(bytes = 544)]
+// 2026-12-01: 544 -> 656: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=656)]
 fn chacha20_encrypt(key: mut ref i64, nonce: mut ref i64, initial_counter: u32, in_buf: mut ref i64, in_len: i64, state_buf: mut ref i64, working_buf: mut ref i64, keystream_buf: mut ref i64, out_buf: mut ref i64) -> i64 {
   let counter: u32 = initial_counter;
   let offset: i64 = 0;
@@ -569,7 +578,8 @@ fn chacha20_encrypt(key: mut ref i64, nonce: mut ref i64, initial_counter: u32, 
   return 0;
 }
 
-#[bounded_stack(bytes = 120)]
+// 2026-12-01: 120 -> 184: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=184)]
 fn chacha20_bytes_equal(a: mut ref i64, b: mut ref i64, n: i64) -> i64 {
   let i: i64 = 0;
   while i < n {
@@ -592,8 +602,10 @@ fn chacha20_bytes_equal(a: mut ref i64, b: mut ref i64, n: i64) -> i64 {
 // is not guaranteed to behave like 4 independent byte reads on every
 // architecture, so this sidesteps that alignment hazard by construction.
 
-#[bounded_stack(bytes = 100)]
-#[wcet(cycles = 94)]
+// 2026-12-01: 100 -> 168: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=168)]
+// 2026-12-01: 94 -> 240: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=240)]
 fn poly1305_read_u32_le(buf: mut ref i64, offset: i64) -> u32 {
   let b0: u32 = buf_read_byte(buf, offset as u32);
   let b1: u32 = buf_read_byte(buf, (offset + 1) as u32);
@@ -602,8 +614,10 @@ fn poly1305_read_u32_le(buf: mut ref i64, offset: i64) -> u32 {
   return b0 | (b1 << (8 as u32)) | (b2 << (16 as u32)) | (b3 << (24 as u32));
 }
 
-#[bounded_stack(bytes = 92)]
-#[wcet(cycles = 117)]
+// 2026-12-01: 92 -> 160: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=160)]
+// 2026-12-01: 117 -> 310: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=310)]
 fn poly1305_write_u32_le(buf: mut ref i64, offset: i64, value: u32) -> i64 {
   let _ = buf_write_byte(buf, offset as u32, value & (0xFF as u32));
   let _ = buf_write_byte(buf, (offset + 1) as u32, (value >> (8 as u32)) & (0xFF as u32));
@@ -617,7 +631,8 @@ fn poly1305_write_u32_le(buf: mut ref i64, offset: i64, value: u32) -> i64 {
 // authenticate. block_scratch: a caller-owned, persistent 16-byte
 // buffer used only to build the final, zero-padded partial block.
 // out_tag: 16-byte output.
-#[bounded_stack(bytes = 916)]
+// 2026-12-01: 916 -> 1064: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=1064)]
 fn poly1305_mac(key: mut ref i64, msg: mut ref i64, msg_len: i64, block_scratch: mut ref i64, out_tag: mut ref i64) -> i64 {
   let r0: u32 = poly1305_read_u32_le(key, 0) & (0x3ffffff as u32);
   let r1: u32 = (poly1305_read_u32_le(key, 3) >> (2 as u32)) & (0x3ffff03 as u32);
@@ -806,7 +821,8 @@ fn poly1305_mac(key: mut ref i64, msg: mut ref i64, msg_len: i64, block_scratch:
 // documented timing side-channel for MAC verification). n is a public
 // length (always 16 for Poly1305), never secret-dependent, so the
 // loop bound itself leaks nothing.
-#[bounded_stack(bytes = 136)]
+// 2026-12-01: 136 -> 208: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=208)]
 fn poly1305_verify_constant_time(a: mut ref i64, b: mut ref i64, n: i64) -> i64 {
   let diff: u32 = 0 as u32;
   let i: i64 = 0;
@@ -826,7 +842,8 @@ fn poly1305_verify_constant_time(a: mut ref i64, b: mut ref i64, n: i64) -> i64 
 
 // out = a 64-bit little-endian length field -- shared by both of the
 // AEAD's own 8-byte length fields below.
-#[bounded_stack(bytes = 124)]
+// 2026-12-01: 124 -> 200: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=200)]
 fn aead_write_le64(buf: mut ref i64, off: i64, v: i64) -> i64 {
   let vu: u64 = v as u64;
   let i: i64 = 0;
@@ -841,7 +858,8 @@ fn aead_write_le64(buf: mut ref i64, off: i64, v: i64) -> i64 {
 // Builds RFC 8439 section 2.8's own mac_data = aad || pad16(aad) ||
 // data || pad16(data) || len(aad) as 8-byte LE || len(data) as
 // 8-byte LE into `out`, returning its total length.
-#[bounded_stack(bytes = 340)]
+// 2026-12-01: 340 -> 432: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=432)]
 fn chacha20_poly1305_build_mac_data(aad: mut ref i64, aad_len: i64, data: mut ref i64, data_len: i64, out: mut ref i64) -> i64 {
   let pos: i64 = 0;
   let i: i64 = 0;
@@ -883,7 +901,8 @@ fn chacha20_poly1305_build_mac_data(aad: mut ref i64, aad_len: i64, data: mut re
 // own scratch shape; block_scratch is poly1305_mac's own; otk_scratch
 // (32B) and mac_data_scratch (caller-sized: aad_len + data_len +
 // padding + 16, rounded up) are this function's own.
-#[bounded_stack(bytes = 1092)]
+// 2026-12-01: 1092 -> 1256: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=1256)]
 fn chacha20_poly1305_encrypt(key: mut ref i64, nonce: mut ref i64, aad: mut ref i64, aad_len: i64,
                               plaintext: mut ref i64, plaintext_len: i64,
                               state_buf: mut ref i64, working_buf: mut ref i64, keystream_buf: mut ref i64,
@@ -908,7 +927,8 @@ fn chacha20_poly1305_encrypt(key: mut ref i64, nonce: mut ref i64, aad: mut ref 
 // success, -1 on a tag mismatch (out_plaintext is left untouched --
 // "reject, don't guess": a caller must never act on decrypted data
 // from a call that returned -1).
-#[bounded_stack(bytes = 1108)]
+// 2026-12-01: 1108 -> 1272: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=1272)]
 fn chacha20_poly1305_decrypt(key: mut ref i64, nonce: mut ref i64, aad: mut ref i64, aad_len: i64,
                               ciphertext: mut ref i64, ciphertext_len: i64, tag_in: mut ref i64,
                               state_buf: mut ref i64, working_buf: mut ref i64, keystream_buf: mut ref i64,

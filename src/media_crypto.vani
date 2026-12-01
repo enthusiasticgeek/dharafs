@@ -32,28 +32,7 @@
 use "./crypto.vani";
 use "./core.vani";
 
-extern "C" fn dharafs_crypto_get_enabled() -> u32;
-extern "C" fn dharafs_crypto_ever_get() -> u32;
-extern "C" fn dharafs_crypto_ever_set(v: u32) -> u32;
-extern "C" fn dharafs_crypto_key_v2_ready_get() -> u32;
-extern "C" fn dharafs_crypto_key_v2_ready_set(v: u32) -> u32;
-extern "C" fn dharafs_crypto_key_v2_ptr() -> mut ref i64;
-extern "C" fn dharafs_crypto_set_enabled(v: u32) -> u32;
-extern "C" fn dharafs_crypto_key_initialized_get() -> u32;
-extern "C" fn dharafs_crypto_key_initialized_set(v: u32) -> u32;
 
-extern "C" fn dharafs_crypto_key_ptr() -> mut ref i64;
-extern "C" fn dharafs_crypto_nonce_ptr() -> mut ref i64;
-extern "C" fn dharafs_crypto_state_ptr() -> mut ref i64;
-extern "C" fn dharafs_crypto_working_ptr() -> mut ref i64;
-extern "C" fn dharafs_crypto_keystream_ptr() -> mut ref i64;
-extern "C" fn dharafs_crypto_block_scratch_ptr() -> mut ref i64;
-extern "C" fn dharafs_crypto_otk_scratch_ptr() -> mut ref i64;
-extern "C" fn dharafs_crypto_mac_data_scratch_ptr() -> mut ref i64;
-extern "C" fn dharafs_crypto_tag_scratch_ptr() -> mut ref i64;
-extern "C" fn dharafs_crypto_computed_tag_scratch_ptr() -> mut ref i64;
-extern "C" fn dharafs_crypto_aad_scratch_ptr() -> mut ref i64;
-extern "C" fn dharafs_crypto_meta_sector_scratch_ptr() -> mut ref i64;
 
 // Per-block AEAD metadata (write-counter + Poly1305 tag): a dedicated
 // region starting at block 4000 (clear of DharaFS's own log region,
@@ -69,13 +48,15 @@ extern "C" fn dharafs_crypto_meta_sector_scratch_ptr() -> mut ref i64;
 // (it holds no secret, only a public counter and a MAC tag) --
 // keeping it unencrypted avoids a chicken-and-egg dependency on itself.
 #[bounded_stack(bytes = 48)]
-#[wcet(cycles = 60)]
+// 2026-12-01: 60 -> 80: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=80)]
 fn dharafs_crypto_meta_sector_for(block_num: i64) -> i64 {
   return 4000 + (block_num / 16);
 }
 
 #[bounded_stack(bytes = 48)]
-#[wcet(cycles = 62)]
+// 2026-12-01: 62 -> 80: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=80)]
 fn dharafs_crypto_meta_offset_for(block_num: i64) -> i64 {
   return (block_num % 16) * 32;
 }
@@ -174,7 +155,8 @@ fn dharafs_crypto_mark_plaintext(block_num: i64) -> i64 {
   return dharafs_crypto_meta_write_entry(block_num, 0, zt);
 }
 
-#[bounded_stack(bytes = 1060)]
+// 2026-12-01: 1060 -> 1224: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=1224)]
 fn dharafs_crypto_key_init(passphrase: Str, salt: Str, iterations: i64) -> i64 {
   let pass_len: i64 = str_len_bytes(passphrase);
   let pass_buf: mut ref i64 = dharafs_crypto_scratch_ptr();

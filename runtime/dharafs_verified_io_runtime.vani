@@ -1,0 +1,16 @@
+// dharafs_verified_io_runtime.vani -- SHA-256-verified companion-file scratch (src/verified_io.vani)
+//
+// 2026-12-01: ported from runtime/dharafs_verified_io_runtime.c (deleted). DharaFS is written
+// in vani end to end: state lives in `static` storage, buffers are
+// handed out with addr_ref, byte access goes through ref_addr + the
+// mmio_read/write builtins.
+
+
+static DHARAFS_VERIFIED_COMPANION_SCRATCH_STORE: [u8; 32];   // scratch: 32 bytes
+fn dharafs_verified_companion_scratch_get() -> mut ref i64 { return addr_ref(DHARAFS_VERIFIED_COMPANION_SCRATCH_STORE); }
+
+static DHARAFS_VERIFIED_DIGEST_A_SCRATCH_STORE: [u8; 32];   // scratch: 32 bytes
+fn dharafs_verified_digest_a_scratch_get() -> mut ref i64 { return addr_ref(DHARAFS_VERIFIED_DIGEST_A_SCRATCH_STORE); }
+
+static DHARAFS_VERIFIED_DIGEST_B_SCRATCH_STORE: [u8; 32];   // scratch: 32 bytes
+fn dharafs_verified_digest_b_scratch_get() -> mut ref i64 { return addr_ref(DHARAFS_VERIFIED_DIGEST_B_SCRATCH_STORE); }

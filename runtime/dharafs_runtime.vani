@@ -1,0 +1,153 @@
+// dharafs_runtime.vani -- DharaFS portable runtime: scratch buffers, core state, directory index, ECC table state, snapshots
+//
+// 2026-12-01: ported from runtime/dharafs_runtime.c (deleted). DharaFS is written
+// in vani end to end: state lives in `static` storage, buffers are
+// handed out with addr_ref, byte access goes through ref_addr + the
+// mmio_read/write builtins.
+
+static CORE_VARS: [u8; 36];
+const V_CORE_NEXT_BLOCK: i64 = 0;
+const V_CORE_NEXT_SEQ: i64 = 4;
+const V_CORE_LOG_START: i64 = 8;
+const V_CORE_UID: i64 = 12;
+const V_CORE_GID: i64 = 16;
+const V_CORE_COMMIT_COUNT: i64 = 20;
+const V_CORE_DIRINDEX_COMPLETE: i64 = 24;
+const V_CORE_DIRINDEX_OVERFLOWED: i64 = 28;
+const V_CORE_ECC_FAST_STATE: i64 = 32;
+fn core_r(o: i64) -> u32 { return mmio_read_u32(CORE_VARS + o); }
+fn core_w(o: i64, v: u32) -> u32 { let _ = mmio_write_u32(CORE_VARS + o, v); return 0 as u32; }
+static CORE_PTRS: [u8; 8];
+const P_CORE_ECC_FAST_TABLE: i64 = 0;
+fn core_pget(o: i64) -> i64 { return (mmio_read_u32(CORE_PTRS + o) as i64) | ((mmio_read_u32(CORE_PTRS + o + 4) as i64) << 32); }
+fn core_pset(o: i64, a: i64) -> i64 { let _ = mmio_write_u32(CORE_PTRS + o, (a & 0xFFFFFFFF) as u32); return mmio_write_u32(CORE_PTRS + o + 4, ((a >> 32) & 0xFFFFFFFF) as u32); }
+
+// ---- Self-test helpers (dharafs's own round-trip self-check)
+fn test_fill_pattern(buf: mut ref i64, byte_count: i64) -> i64 {
+  let a: i64 = ref_addr(buf);
+  let i: i64 = 0;
+  while i < byte_count {
+    let _ = mmio_write_u8(a + i, (i & 0xFF) as u8);
+    i = i + 1;
+  }
+  return 0;
+}
+fn test_compare_buffers(a: mut ref i64, b: mut ref i64, byte_count: i64) -> i64 {
+  let x: i64 = ref_addr(a);
+  let y: i64 = ref_addr(b);
+  let i: i64 = 0;
+  while i < byte_count {
+    if mmio_read_u8(x + i) != mmio_read_u8(y + i) { return 1; }
+    i = i + 1;
+  }
+  return 0;
+}
+
+// ---- Fixed-size scratch buffers (sizes match upstream exactly)
+static DHARAFS_SD_SCRATCH_STORE: [u8; 512];   // scratch: 512 bytes
+fn dharafs_sd_scratch_get() -> mut ref i64 { return addr_ref(DHARAFS_SD_SCRATCH_STORE); }
+
+static DHARAFS_PATH_SCRATCH_STORE: [u8; 32];   // scratch: 32 bytes
+fn dharafs_path_scratch_get() -> mut ref i64 { return addr_ref(DHARAFS_PATH_SCRATCH_STORE); }
+
+static DHARAFS_DATA_SCRATCH_STORE: [u8; 4096];   // scratch: 4096 bytes
+fn dharafs_data_scratch_get() -> mut ref i64 { return addr_ref(DHARAFS_DATA_SCRATCH_STORE); }
+
+static DHARAFS_STAT_SCRATCH_STORE: [u8; 16];   // scratch: 12 bytes
+fn dharafs_stat_scratch_get() -> mut ref i64 { return addr_ref(DHARAFS_STAT_SCRATCH_STORE); }
+
+static DHARAFS_DIR_SCRATCH_STORE: [u8; 32];   // scratch: 32 bytes
+fn dharafs_dir_scratch_get() -> mut ref i64 { return addr_ref(DHARAFS_DIR_SCRATCH_STORE); }
+
+static DHARAFS_LOG_PATH_SCRATCH_STORE: [u8; 32];   // scratch: 32 bytes
+fn dharafs_log_path_scratch_get() -> mut ref i64 { return addr_ref(DHARAFS_LOG_PATH_SCRATCH_STORE); }
+
+static DHARAFS_LOG_HEADER_PATH_SCRATCH_STORE: [u8; 32];   // scratch: 32 bytes
+fn dharafs_log_header_path_scratch_get() -> mut ref i64 { return addr_ref(DHARAFS_LOG_HEADER_PATH_SCRATCH_STORE); }
+
+static DHARAFS_LOG_HEADER_DATA_SCRATCH_STORE: [u8; 8];   // scratch: 8 bytes
+fn dharafs_log_header_data_scratch_get() -> mut ref i64 { return addr_ref(DHARAFS_LOG_HEADER_DATA_SCRATCH_STORE); }
+
+static DHARAFS_LOG_EXISTING_SCRATCH_STORE: [u8; 4096];   // scratch: 4096 bytes
+fn dharafs_log_existing_scratch_get() -> mut ref i64 { return addr_ref(DHARAFS_LOG_EXISTING_SCRATCH_STORE); }
+
+static DHARAFS_LOG_COMBINED_SCRATCH_STORE: [u8; 4096];   // scratch: 4096 bytes
+fn dharafs_log_combined_scratch_get() -> mut ref i64 { return addr_ref(DHARAFS_LOG_COMBINED_SCRATCH_STORE); }
+
+static DHARAFS_APPENDONLY_CHECK_SCRATCH_STORE: [u8; 4096];   // scratch: 4096 bytes
+fn dharafs_appendonly_check_scratch_get() -> mut ref i64 { return addr_ref(DHARAFS_APPENDONLY_CHECK_SCRATCH_STORE); }
+
+static DHARAFS_RENAME_NEW_PATH_SCRATCH_STORE: [u8; 32];   // scratch: 32 bytes
+fn dharafs_rename_new_path_scratch_get() -> mut ref i64 { return addr_ref(DHARAFS_RENAME_NEW_PATH_SCRATCH_STORE); }
+
+static DHARAFS_CRYPTO_SCRATCH_STORE: [u8; 512];   // scratch: 512 bytes
+fn dharafs_crypto_scratch_ptr() -> mut ref i64 { return addr_ref(DHARAFS_CRYPTO_SCRATCH_STORE); }
+
+// ---- Core filesystem state: next block/seq, log start, active uid/gid, commit counter
+fn dharafs_state_get_next_block() -> u32 { return core_r(V_CORE_NEXT_BLOCK); }
+fn dharafs_state_get_next_seq() -> u32 { return core_r(V_CORE_NEXT_SEQ); }
+fn dharafs_state_get_log_start() -> u32 { return core_r(V_CORE_LOG_START); }
+fn dharafs_state_set(next_block: u32, next_seq: u32) -> u32 {
+  let _ = core_w(V_CORE_NEXT_BLOCK, next_block);
+  return core_w(V_CORE_NEXT_SEQ, next_seq);
+}
+fn dharafs_state_set_log_start(log_start: u32) -> u32 { return core_w(V_CORE_LOG_START, log_start); }
+fn dharafs_user_get_uid() -> u32 { return core_r(V_CORE_UID); }
+fn dharafs_user_get_gid() -> u32 { return core_r(V_CORE_GID); }
+fn dharafs_user_set(uid: u32, gid: u32) -> u32 {
+  let _ = core_w(V_CORE_UID, uid);
+  return core_w(V_CORE_GID, gid);
+}
+fn dharafs_commit_count_increment() -> u32 {
+  let n: u32 = wrapping_add(core_r(V_CORE_COMMIT_COUNT), 1 as u32);
+  let _ = core_w(V_CORE_COMMIT_COUNT, n);
+  return n;
+}
+fn dharafs_commit_count_get() -> u32 { return core_r(V_CORE_COMMIT_COUNT); }
+
+// ---- Hashed directory index: DHARAFS_DIRINDEX_SLOTS slots (twice the
+// 2048-block log: every path fits at <= 50% load), 32 path bytes each. A
+// full table clears the index's "complete" flag (core.vani) so misses fall
+// back to the linear log scan -- slower, never wrong.
+const DHARAFS_DIRINDEX_SLOTS: i64 = 4096;
+fn dharafs_dirindex_capacity() -> i64 { return DHARAFS_DIRINDEX_SLOTS; }
+fn dharafs_dirindex_complete_get() -> u32 { return core_r(V_CORE_DIRINDEX_COMPLETE); }
+fn dharafs_dirindex_complete_set(v: u32) -> u32 { return core_w(V_CORE_DIRINDEX_COMPLETE, v); }
+fn dharafs_dirindex_overflowed_get() -> u32 { return core_r(V_CORE_DIRINDEX_OVERFLOWED); }
+fn dharafs_dirindex_overflowed_set(v: u32) -> u32 { return core_w(V_CORE_DIRINDEX_OVERFLOWED, v); }
+static DIRINDEX_VALID_STORE: [u8; 16384];
+fn dirindex_get_valid_at(index: u32) -> i64 { return mmio_read_u32(DIRINDEX_VALID_STORE + ((index % (4096 as u32)) as i64) * 4) as i64; }
+fn dirindex_set_valid_at(index: u32, value: u32) -> i64 { let _ = mmio_write_u32(DIRINDEX_VALID_STORE + ((index % (4096 as u32)) as i64) * 4, value); return 0; }
+static DIRINDEX_HASH_STORE: [u8; 16384];
+fn dirindex_get_hash_at(index: u32) -> i64 { return mmio_read_u32(DIRINDEX_HASH_STORE + ((index % (4096 as u32)) as i64) * 4) as i64; }
+fn dirindex_set_hash_at(index: u32, value: u32) -> i64 { let _ = mmio_write_u32(DIRINDEX_HASH_STORE + ((index % (4096 as u32)) as i64) * 4, value); return 0; }
+static DIRINDEX_PATHLEN_STORE: [u8; 16384];
+fn dirindex_get_pathlen_at(index: u32) -> i64 { return mmio_read_u32(DIRINDEX_PATHLEN_STORE + ((index % (4096 as u32)) as i64) * 4) as i64; }
+fn dirindex_set_pathlen_at(index: u32, value: u32) -> i64 { let _ = mmio_write_u32(DIRINDEX_PATHLEN_STORE + ((index % (4096 as u32)) as i64) * 4, value); return 0; }
+static DIRINDEX_BLOCK_STORE: [u8; 16384];
+fn dirindex_get_block_at(index: u32) -> i64 { return mmio_read_u32(DIRINDEX_BLOCK_STORE + ((index % (4096 as u32)) as i64) * 4) as i64; }
+fn dirindex_set_block_at(index: u32, value: u32) -> i64 { let _ = mmio_write_u32(DIRINDEX_BLOCK_STORE + ((index % (4096 as u32)) as i64) * 4, value); return 0; }
+static DIRINDEX_PATH_BYTES_STORE: [u8; 131072];
+fn dirindex_get_path_byte(combined_index: u32) -> i64 { return mmio_read_u8(DIRINDEX_PATH_BYTES_STORE + ((combined_index % (131072 as u32)) as i64)) as i64; }
+fn dirindex_set_path_byte(combined_index: u32, value: u32) -> i64 { let _ = mmio_write_u8(DIRINDEX_PATH_BYTES_STORE + ((combined_index % (131072 as u32)) as i64), (value & (0xFF as u32)) as u8); return 0; }
+
+// ---- Byte-table BCH encoder state (src/ecc.vani): the 3328-byte table
+// (256 x 13 bytes, built once); 0 = not built / 1 = ready / 2 = disabled.
+fn dharafs_ecc_fast_table_get() -> mut ref i64 { return addr_ref(core_pget(P_CORE_ECC_FAST_TABLE)); }
+fn dharafs_ecc_fast_table_set(p: mut ref i64) -> i64 { return core_pset(P_CORE_ECC_FAST_TABLE, ref_addr(p)); }
+fn dharafs_ecc_fast_state_get() -> u32 { return core_r(V_CORE_ECC_FAST_STATE); }
+fn dharafs_ecc_fast_state_set(v: u32) -> u32 { return core_w(V_CORE_ECC_FAST_STATE, v); }
+
+// ---- Snapshots / versioned rollback: 8 slots, up to 32 name bytes each
+static SNAPSHOT_VALID_STORE: [u8; 32];
+fn snapshot_valid_get_at(index: u32) -> i64 { return mmio_read_u32(SNAPSHOT_VALID_STORE + ((index % (8 as u32)) as i64) * 4) as i64; }
+fn snapshot_valid_set_at(index: u32, value: u32) -> i64 { let _ = mmio_write_u32(SNAPSHOT_VALID_STORE + ((index % (8 as u32)) as i64) * 4, value); return 0; }
+static SNAPSHOT_PINNED_SEQ_STORE: [u8; 32];
+fn snapshot_pinned_seq_get_at(index: u32) -> i64 { return mmio_read_u32(SNAPSHOT_PINNED_SEQ_STORE + ((index % (8 as u32)) as i64) * 4) as i64; }
+fn snapshot_pinned_seq_set_at(index: u32, value: u32) -> i64 { let _ = mmio_write_u32(SNAPSHOT_PINNED_SEQ_STORE + ((index % (8 as u32)) as i64) * 4, value); return 0; }
+static SNAPSHOT_NAME_LEN_STORE: [u8; 32];
+fn snapshot_name_len_get_at(index: u32) -> i64 { return mmio_read_u32(SNAPSHOT_NAME_LEN_STORE + ((index % (8 as u32)) as i64) * 4) as i64; }
+fn snapshot_name_len_set_at(index: u32, value: u32) -> i64 { let _ = mmio_write_u32(SNAPSHOT_NAME_LEN_STORE + ((index % (8 as u32)) as i64) * 4, value); return 0; }
+static SNAPSHOT_NAME_BYTES_STORE: [u8; 256];
+fn snapshot_get_name_byte(combined_index: u32) -> i64 { return mmio_read_u8(SNAPSHOT_NAME_BYTES_STORE + ((combined_index % (256 as u32)) as i64)) as i64; }
+fn snapshot_set_name_byte(combined_index: u32, value: u32) -> i64 { let _ = mmio_write_u8(SNAPSHOT_NAME_BYTES_STORE + ((combined_index % (256 as u32)) as i64), (value & (0xFF as u32)) as u8); return 0; }

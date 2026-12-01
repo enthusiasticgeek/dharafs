@@ -15,6 +15,12 @@
 // "./lib_verified.vani" (verified I/O only) instead -- see README.md.
 
 use "./core.vani";
+// runtime state (2026-12-01: vani; was runtime/*.c linked by the consumer)
+use "../runtime/dharafs_runtime.vani";
+use "../runtime/dharafs_hardening_runtime.vani";
+use "../runtime/dharafs_crypto_runtime.vani";
+use "../runtime/dharafs_media_crypto_runtime.vani";
+use "../runtime/dharafs_verified_io_runtime.vani";
 use "./hardening.vani";
 use "./crypto.vani";
 use "./media_crypto.vani";

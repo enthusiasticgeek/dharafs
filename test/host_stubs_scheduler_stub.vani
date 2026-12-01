@@ -1,0 +1,5 @@
+// test/host_stubs_scheduler_stub.vani -- the two scheduler seams the FS
+// request queue (src/fsqueue.vani) needs. 2026-12-01: was
+// test/host_stubs_scheduler_stub.c (deleted).
+fn current_eff_prio() -> u32 { return 5 as u32; }
+fn current_task_get() -> u32 { return 1 as u32; }

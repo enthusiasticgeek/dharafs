@@ -5,6 +5,11 @@
 // header comment.
 
 use "./core.vani";
+// runtime state (2026-12-01: vani; was runtime/*.c linked by the consumer)
+use "../runtime/dharafs_runtime.vani";
+use "../runtime/dharafs_hardening_runtime.vani";
+use "../runtime/dharafs_crypto_runtime.vani";
+use "../runtime/dharafs_media_crypto_runtime.vani";
 use "./hardening.vani";
 use "./crypto.vani";
 use "./media_crypto.vani";

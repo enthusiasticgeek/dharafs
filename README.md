@@ -145,7 +145,7 @@ from Dhruva OS's own geometry for this package's smaller 2048-block log region:
 | Suspect table | 4408–4415 | 8-way |
 | Dirindex snapshot (header + 24 data blocks) | 4416–4440 | — |
 
-`test/host_stubs.c`'s own `HOST_DISK_BLOCKS` (4480) covers this with headroom.
+`test/host_stubs.vani`'s own `HOST_DISK_BLOCKS` (4480) covers this with headroom.
 
 ## What this package does NOT include, on purpose
 
@@ -213,7 +213,7 @@ This is the one feature with a genuine, unavoidable dependency on your kernel's 
 task's own `current_eff_prio()`/`current_task_get()`. There's no portable default for "what
 is this task's priority" the way there was for encryption (which could default to off) --
 but if you don't have a real multi-priority scheduler, stubbing both to a fixed value (see
-`test/host_stubs_scheduler_stub.c`) is a fine, honest degradation: the queue still works
+`test/host_stubs_scheduler_stub.vani`) is a fine, honest degradation: the queue still works
 correctly, every request just ties on priority and falls back to pure FIFO order. Every
 *other* function in `fsqueue.vani` (`dharafs_queue_submit_write_raw`/`_submit_delete_raw`
 take priority/task_id as explicit parameters) has zero scheduler dependency at all.
@@ -235,33 +235,44 @@ use "dharafs/src/lib_queued.vani";    // the FS request queue only
 
 ## What you must provide
 
-Eight `extern "C" fn` declarations regardless of entry point (block I/O, allocator, logging,
-plus the two hardening-round hooks below) -- see the table below. Two more groups are
-conditional on which optional features your entry point includes:
+DharaFS is vani end to end (2026-12-01): the runtime state it needs -- scratch buffers, the
+directory index, snapshot/queue tables, the hardening-round state -- ships with the library
+as `runtime/*.vani`, and every entry point `use`s the runtime files it needs. You link no C.
+
+What stays yours are the *seams* to your environment, below. vani resolves names globally,
+so a vani consumer simply **defines** these functions anywhere in the program (no
+declaration needed in the library). A consumer that implements them in C instead adds
+`use "src/seams_extern.vani";`, which declares them all `extern "C"` -- don't `use` it if
+you define them in vani (an extern plus a definition of one name is a duplicate).
+
+Always (block I/O, allocator, logging, clock):
 
 | Function | Purpose |
 |---|---|
 | `dharafs_backend_read_block(block_num, buf) -> i64` | Read one 512-byte block. 0 = success. |
 | `dharafs_backend_write_block(block_num, buf) -> i64` | Write one 512-byte block. 0 = success. |
-| `dharafs_backend_read_block_once(block_num, buf) -> i64` | Read one 512-byte block, deliberately with NO retry ladder (used only by the hardening round's own N-way-pool bootstrap lookups, each of which already tolerates any one slot failing outright). If your backend has no retry logic of its own, this can simply alias `dharafs_backend_read_block`. |
-| `dharafs_backend_now_us() -> u32` | A monotonic microsecond clock, for `dharafs_recovery_scan_continue`'s own per-call time budget. `test/host_stubs.c` uses `CLOCK_MONOTONIC`; a real embedded consumer would use its own free-running hardware timer. |
-| `dharafs_alloc_bytes(n) -> mut ref i64` | Allocate `n` zeroed bytes. Never freed — this is a bump allocator by design (see `test/host_stubs.c` for a `calloc`-backed example). |
+| `dharafs_backend_read_block_once(block_num, buf) -> i64` | Read one 512-byte block, deliberately with NO retry ladder (used only by the hardening round's own N-way-pool bootstrap lookups, each of which already tolerates any one slot failing outright). If your backend has no retry logic of its own, this can simply call `dharafs_backend_read_block`. |
+| `dharafs_backend_now_us() -> u32` | A monotonic microsecond clock, for `dharafs_recovery_scan_continue`'s own per-call time budget. `test/host_stubs.vani` uses the C library's `clock()`; a real embedded consumer would use its own free-running hardware timer. |
+| `dharafs_alloc_bytes(n) -> mut ref i64` | Allocate `n` zeroed bytes. Never freed — this is a bump allocator by design (see `test/host_stubs.vani` for a static-arena example). |
 | `dharafs_log_puts(s: Str) -> i64` | Write a string to your log sink. |
 | `dharafs_log_putc(c: i64) -> i64` | Write one character to your log sink. |
 | `dharafs_log_put_hex32(v: u32) -> i64` | Write a `u32` as 8 hex digits to your log sink. |
 
 `src/lib.vani` / `src/lib_verified.vani` / `src/lib_queued.vani` only (the other three
-implement this hook for real instead, so you don't provide it -- see
-`test/host_stubs_tier1_crypto_stub.c` for a working always-off stub):
+entry points implement media encryption for real). Either `use
+"runtime/dharafs_crypto_off.vani"` (encryption off, blocks pass through) or define these
+five yourself:
 
 | Function | Purpose |
 |---|---|
-| `dharafs_crypto_get_enabled() -> u32` | Return `1` to enable the media-encryption hook, `0` to disable it. A stub always returning `0` is fine if you don't want this feature — `encrypt_block`/`decrypt_block` then never get called. |
+| `dharafs_crypto_get_enabled() -> u32` | Return `1` to enable the media-encryption hook, `0` to disable it. |
+| `dharafs_crypto_ever_get() -> u32` | Whether encryption has ever been used on this volume (reads then consult per-block state). |
+| `dharafs_crypto_mark_plaintext(block_num) -> i64` | Record that a block was written unencrypted. |
 | `dharafs_crypto_encrypt_block(block_num, plaintext, out_ciphertext) -> i64` | Encrypt one block before it's written. Only called if the hook above is enabled. |
 | `dharafs_crypto_decrypt_block(block_num, ciphertext, out_plaintext) -> i64` | Decrypt one block after it's read. Only called if the hook above is enabled. |
 
 `src/lib_queued.vani` / `src/lib_tier3.vani` only (see
-`test/host_stubs_scheduler_stub.c` for a fixed-value stub if you have no real per-task
+`test/host_stubs_scheduler_stub.vani` for a fixed-value stub if you have no real per-task
 priority concept):
 
 | Function | Purpose |
@@ -271,17 +282,19 @@ priority concept):
 
 ### Runtime files by entry point
 
-`dharafs_hardening_runtime.c` backs the always-bundled hardening round (ECC/wear/bad-block/
-suspect/checkpoint/write-cursor/recovery-scan state) and is needed by **every** entry point:
+Each entry point already `use`s these; listed so you know what is in your program:
 
-| Entry point | Link these `runtime/*.c` files |
+| Entry point | Runtime (`runtime/*.vani`) |
 |---|---|
-| `src/lib.vani` | `dharafs_runtime.c`, `dharafs_hardening_runtime.c` |
-| `src/lib_encrypted.vani` | `dharafs_runtime.c`, `dharafs_hardening_runtime.c`, `dharafs_crypto_runtime.c`, `dharafs_media_crypto_runtime.c` |
-| `src/lib_verified.vani` | `dharafs_runtime.c`, `dharafs_hardening_runtime.c`, `dharafs_crypto_runtime.c`, `dharafs_verified_io_runtime.c` |
-| `src/lib_queued.vani` | `dharafs_runtime.c`, `dharafs_hardening_runtime.c`, `dharafs_fsqueue_runtime.c` |
-| `src/lib_tier2.vani` | `dharafs_runtime.c`, `dharafs_hardening_runtime.c`, `dharafs_crypto_runtime.c`, `dharafs_media_crypto_runtime.c`, `dharafs_verified_io_runtime.c` |
-| `src/lib_tier3.vani` | all six `runtime/*.c` files above |
+| `src/lib.vani` | `dharafs_runtime`, `dharafs_hardening_runtime` |
+| `src/lib_encrypted.vani` | `dharafs_runtime`, `dharafs_hardening_runtime`, `dharafs_crypto_runtime`, `dharafs_media_crypto_runtime` |
+| `src/lib_verified.vani` | `dharafs_runtime`, `dharafs_hardening_runtime`, `dharafs_crypto_runtime`, `dharafs_verified_io_runtime` |
+| `src/lib_queued.vani` | `dharafs_runtime`, `dharafs_hardening_runtime`, `dharafs_fsqueue_runtime` |
+| `src/lib_tier2.vani` | `dharafs_runtime`, `dharafs_hardening_runtime`, `dharafs_crypto_runtime`, `dharafs_media_crypto_runtime`, `dharafs_verified_io_runtime` |
+| `src/lib_tier3.vani` | all six |
+
+The runtime keeps its state in `static` storage and reaches buffers through the
+`ref_addr` / `addr_ref` builtins (vani-compiler, 2026-12-01).
 
 Also needs a real build-time dependency on [`vani-crc`](https://github.com/enthusiasticgeek/vani-crc)
 (`[deps]`, see `vani.toml`) and a direct relative `use` of
@@ -289,61 +302,20 @@ Also needs a real build-time dependency on [`vani-crc`](https://github.com/enthu
 `[deps]` entry -- see `vani.toml`'s own comment for why) -- both must sit as sibling
 directories (`../vani-crc`, `../vani-galois`) next to this package's own checkout.
 
-Plus your own consumer-provided functions for whichever conditional groups above your entry
-point needs -- `test/host_stubs.c` (the six always-needed ones),
-`test/host_stubs_tier1_crypto_stub.c` (the three Tier-1-style hook stubs), and
-`test/host_stubs_scheduler_stub.c` (the two queue-only scheduler stubs) are complete, working
-examples of each.
+`test/host_stubs.vani` (block I/O on an in-memory disk, allocator, log, clock),
+`runtime/dharafs_crypto_off.vani` and `test/host_stubs_scheduler_stub.vani` are complete,
+working examples of each seam group.
 
 ## Testing
 
+Each test file `use`s its stubs; nothing is linked in:
+
 ```sh
-# Tier 1
-vanic run test/host_test.vani --backend=c \
-  --link-with runtime/dharafs_runtime.c \
-  --link-with runtime/dharafs_hardening_runtime.c \
-  --link-with test/host_stubs.c \
-  --link-with test/host_stubs_tier1_crypto_stub.c
-
-# The hardening round, in isolation (ECC correction, N-way checkpoint/
-# write-cursor rotation, bad-block/suspect classification, the full
-# three-tier boot path including a real compaction pass, and write-path
-# gating during an active background scan)
-vanic run test/host_test_hardening.vani --backend=c \
-  --link-with runtime/dharafs_runtime.c \
-  --link-with runtime/dharafs_hardening_runtime.c \
-  --link-with test/host_stubs.c \
-  --link-with test/host_stubs_tier1_crypto_stub.c
-
-# Tier 2 (media encryption + verified I/O)
-vanic run test/host_test_tier2.vani --backend=c \
-  --link-with runtime/dharafs_runtime.c \
-  --link-with runtime/dharafs_hardening_runtime.c \
-  --link-with runtime/dharafs_crypto_runtime.c \
-  --link-with runtime/dharafs_media_crypto_runtime.c \
-  --link-with runtime/dharafs_verified_io_runtime.c \
-  --link-with test/host_stubs.c
-
-# The FS request queue, in isolation
-vanic run test/host_test_fsqueue.vani --backend=c \
-  --link-with runtime/dharafs_runtime.c \
-  --link-with runtime/dharafs_hardening_runtime.c \
-  --link-with runtime/dharafs_fsqueue_runtime.c \
-  --link-with test/host_stubs.c \
-  --link-with test/host_stubs_tier1_crypto_stub.c \
-  --link-with test/host_stubs_scheduler_stub.c
-
-# Tier 3 (everything together -- a composition smoke test, not a
-# re-verification of each feature; see the suites above for that)
-vanic run test/host_test_tier3.vani --backend=c \
-  --link-with runtime/dharafs_runtime.c \
-  --link-with runtime/dharafs_hardening_runtime.c \
-  --link-with runtime/dharafs_crypto_runtime.c \
-  --link-with runtime/dharafs_media_crypto_runtime.c \
-  --link-with runtime/dharafs_verified_io_runtime.c \
-  --link-with runtime/dharafs_fsqueue_runtime.c \
-  --link-with test/host_stubs.c \
-  --link-with test/host_stubs_scheduler_stub.c
+vanic run test/host_test.vani --backend=c             # Tier 1 round trip
+vanic run test/host_test_hardening.vani --backend=c   # ECC, N-way pools, bad blocks, 3-tier boot
+vanic run test/host_test_tier2.vani --backend=c       # media encryption + verified I/O
+vanic run test/host_test_fsqueue.vani --backend=c     # the FS request queue
+vanic run test/host_test_tier3.vani --backend=c       # all three additions together
 ```
 
 `test/host_test.vani` runs a real standalone round trip (init, append, read, overwrite,
@@ -375,8 +347,8 @@ with `-3` while recovery is active, succeeding immediately once it completes).
 
 All five suites have zero dependency on any Dhruva OS kernel code, and all five have been
 verified clean under AddressSanitizer/UndefinedBehaviorSanitizer (the only sanitizer findings
-are expected one-time startup allocations from the bump allocator, not leaks in a repeated
-code path — see `test/host_stubs.c`'s own comment).
+were expected one-time startup allocations from the bump allocator, not leaks in a repeated
+code path; that run predates the 2026-12-01 move to a pure-vani runtime and test stubs).
 
 ### Static scratch-buffer bounds audit
 
@@ -384,12 +356,10 @@ code path — see `test/host_stubs.c`'s own comment).
 python3 test/scratch_bounds_audit.py
 ```
 
-DharaFS has no hand-written assembly, so `buf_read_byte`/`buf_write_byte`/`buf_read_u32`/
-`buf_write_u32`/`buf_checksum` (declared in `src/buf_primitives.vani`, implemented in
-`runtime/dharafs_runtime.c`) give vani code entirely unchecked raw pointer+offset access
-into the fixed-size C scratch buffers `runtime/*.c` allocates via `SCRATCH_BUF`/
-`SCRATCH_BUF_PTR` — by design, matching the semantics of the upstream assembly this logic
-was ported from. `test/scratch_bounds_audit.py` statically catches the resulting bug class:
+`buf_read_byte`/`buf_write_byte`/`buf_read_u32`/`buf_write_u32`/`buf_checksum`
+(`src/buf_primitives.vani`) give vani code entirely unchecked raw pointer+offset access into
+the fixed-size scratch buffers `runtime/*.vani` declares as `static` storage — by design,
+matching the semantics of the upstream assembly this logic was ported from. `test/scratch_bounds_audit.py` statically catches the resulting bug class:
 a vani-side offset expression that can exceed a buffer's real C-side capacity, silently
 corrupting whatever static data sits next in memory. It flags (1) a literal offset that
 unconditionally overruns a buffer, and (2) an offset derived from a `while VAR < BOUND`

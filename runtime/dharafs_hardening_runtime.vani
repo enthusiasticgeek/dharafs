@@ -1,0 +1,104 @@
+// dharafs_hardening_runtime.vani -- state for the hardening round: ECC/wear caches, bad-block bitmap, suspect list, checkpoint + write-cursor rotation, background recovery scan
+//
+// 2026-12-01: ported from runtime/dharafs_hardening_runtime.c (deleted). DharaFS is written
+// in vani end to end: state lives in `static` storage, buffers are
+// handed out with addr_ref, byte access goes through ref_addr + the
+// mmio_read/write builtins.
+
+static HARD_VARS: [u8; 76];
+const V_HARD_ECC_CACHE_SECTOR_NUM: i64 = 0;
+const V_HARD_ECC_CACHE_DIRTY: i64 = 4;
+const V_HARD_ECC_SKIP_NEXT_PROTECT: i64 = 8;
+const V_HARD_BADBLOCK_DIRTY: i64 = 12;
+const V_HARD_BADBLOCK_LAST_GENERATION: i64 = 16;
+const V_HARD_BADBLOCK_LAST_POOL_SLOT: i64 = 20;
+const V_HARD_SUSPECT_DIRTY: i64 = 24;
+const V_HARD_SUSPECT_COUNT: i64 = 28;
+const V_HARD_SUSPECT_LAST_GENERATION: i64 = 32;
+const V_HARD_SUSPECT_LAST_POOL_SLOT: i64 = 36;
+const V_HARD_WRITE_CURSOR_LAST_GENERATION: i64 = 40;
+const V_HARD_WRITE_CURSOR_LAST_SLOT: i64 = 44;
+const V_HARD_WEAR_CACHE_SECTOR_NUM: i64 = 48;
+const V_HARD_WEAR_CACHE_DIRTY: i64 = 52;
+const V_HARD_RECOVERY_ACTIVE: i64 = 56;
+const V_HARD_RECOVERY_SCAN_CURSOR: i64 = 60;
+const V_HARD_RECOVERY_READ_FAIL: i64 = 64;
+const V_HARD_RECOVERY_NEXT_FREE_BLK_FOUND: i64 = 68;
+const V_HARD_RECOVERY_HIGHEST_SEQ_FOUND: i64 = 72;
+fn hard_r(o: i64) -> u32 { return mmio_read_u32(HARD_VARS + o); }
+fn hard_w(o: i64, v: u32) -> u32 { let _ = mmio_write_u32(HARD_VARS + o, v); return 0 as u32; }
+static HARD_PTRS: [u8; 24];
+const P_HARD_BB_PERSIST_SCRATCH: i64 = 0;
+const P_HARD_SNAP_BUF_0: i64 = 8;
+const P_HARD_SNAP_BUF_1: i64 = 16;
+fn hard_pget(o: i64) -> i64 { return (mmio_read_u32(HARD_PTRS + o) as i64) | ((mmio_read_u32(HARD_PTRS + o + 4) as i64) << 32); }
+fn hard_pset(o: i64, a: i64) -> i64 { let _ = mmio_write_u32(HARD_PTRS + o, (a & 0xFFFFFFFF) as u32); return mmio_write_u32(HARD_PTRS + o + 4, ((a >> 32) & 0xFFFFFFFF) as u32); }
+
+static DHARAFS_ECC_CACHE_BUF_STORE: [u8; 512];   // scratch: 512 bytes
+fn dharafs_ecc_cache_buf_get() -> mut ref i64 { return addr_ref(DHARAFS_ECC_CACHE_BUF_STORE); }
+
+fn dharafs_ecc_cache_get_sector_num() -> u32 { return hard_r(V_HARD_ECC_CACHE_SECTOR_NUM); }
+fn dharafs_ecc_cache_set_sector_num(v: u32) -> u32 { return hard_w(V_HARD_ECC_CACHE_SECTOR_NUM, v); }
+fn dharafs_ecc_cache_get_dirty() -> u32 { return hard_r(V_HARD_ECC_CACHE_DIRTY); }
+fn dharafs_ecc_cache_set_dirty(v: u32) -> u32 { return hard_w(V_HARD_ECC_CACHE_DIRTY, v); }
+fn dharafs_ecc_skip_next_protect_set(v: u32) -> u32 { return hard_w(V_HARD_ECC_SKIP_NEXT_PROTECT, v); }
+fn dharafs_ecc_skip_next_protect_get_and_clear() -> u32 {
+  let v: u32 = hard_r(V_HARD_ECC_SKIP_NEXT_PROTECT);
+  let _ = hard_w(V_HARD_ECC_SKIP_NEXT_PROTECT, 0 as u32);
+  return v;
+}
+static DHARAFS_BADBLOCK_BITMAP_BUF_STORE: [u8; 256];   // scratch: 256 bytes
+fn dharafs_badblock_bitmap_buf_get() -> mut ref i64 { return addr_ref(DHARAFS_BADBLOCK_BITMAP_BUF_STORE); }
+
+fn dharafs_badblock_bitmap_dirty_get() -> u32 { return hard_r(V_HARD_BADBLOCK_DIRTY); }
+fn dharafs_badblock_bitmap_dirty_set(v: u32) -> u32 { return hard_w(V_HARD_BADBLOCK_DIRTY, v); }
+fn dharafs_badblock_bitmap_last_generation_get() -> u32 { return hard_r(V_HARD_BADBLOCK_LAST_GENERATION); }
+fn dharafs_badblock_bitmap_last_generation_set(v: u32) -> u32 { return hard_w(V_HARD_BADBLOCK_LAST_GENERATION, v); }
+fn dharafs_badblock_bitmap_last_pool_slot_get() -> u32 { return hard_r(V_HARD_BADBLOCK_LAST_POOL_SLOT); }
+fn dharafs_badblock_bitmap_last_pool_slot_set(v: u32) -> u32 { return hard_w(V_HARD_BADBLOCK_LAST_POOL_SLOT, v); }
+static DHARAFS_SUSPECT_BUF_STORE: [u8; 512];   // scratch: 512 bytes
+fn dharafs_suspect_buf_get() -> mut ref i64 { return addr_ref(DHARAFS_SUSPECT_BUF_STORE); }
+
+fn dharafs_suspect_dirty_get() -> u32 { return hard_r(V_HARD_SUSPECT_DIRTY); }
+fn dharafs_suspect_dirty_set(v: u32) -> u32 { return hard_w(V_HARD_SUSPECT_DIRTY, v); }
+fn dharafs_suspect_count_get() -> u32 { return hard_r(V_HARD_SUSPECT_COUNT); }
+fn dharafs_suspect_count_set(v: u32) -> u32 { return hard_w(V_HARD_SUSPECT_COUNT, v); }
+fn dharafs_suspect_last_generation_get() -> u32 { return hard_r(V_HARD_SUSPECT_LAST_GENERATION); }
+fn dharafs_suspect_last_generation_set(v: u32) -> u32 { return hard_w(V_HARD_SUSPECT_LAST_GENERATION, v); }
+fn dharafs_suspect_last_pool_slot_get() -> u32 { return hard_r(V_HARD_SUSPECT_LAST_POOL_SLOT); }
+fn dharafs_suspect_last_pool_slot_set(v: u32) -> u32 { return hard_w(V_HARD_SUSPECT_LAST_POOL_SLOT, v); }
+static DHARAFS_CHECKPOINT_BUF_STORE: [u8; 512];   // scratch: 512 bytes
+fn dharafs_checkpoint_buf_get() -> mut ref i64 { return addr_ref(DHARAFS_CHECKPOINT_BUF_STORE); }
+
+fn dharafs_write_cursor_last_generation_get() -> u32 { return hard_r(V_HARD_WRITE_CURSOR_LAST_GENERATION); }
+fn dharafs_write_cursor_last_generation_set(v: u32) -> u32 { return hard_w(V_HARD_WRITE_CURSOR_LAST_GENERATION, v); }
+fn dharafs_write_cursor_last_slot_get() -> u32 { return hard_r(V_HARD_WRITE_CURSOR_LAST_SLOT); }
+fn dharafs_write_cursor_last_slot_set(v: u32) -> u32 { return hard_w(V_HARD_WRITE_CURSOR_LAST_SLOT, v); }
+static DHARAFS_WEAR_CACHE_BUF_STORE: [u8; 512];   // scratch: 512 bytes
+fn dharafs_wear_cache_buf_get() -> mut ref i64 { return addr_ref(DHARAFS_WEAR_CACHE_BUF_STORE); }
+
+fn dharafs_wear_cache_get_sector_num() -> u32 { return hard_r(V_HARD_WEAR_CACHE_SECTOR_NUM); }
+fn dharafs_wear_cache_set_sector_num(v: u32) -> u32 { return hard_w(V_HARD_WEAR_CACHE_SECTOR_NUM, v); }
+fn dharafs_wear_cache_get_dirty() -> u32 { return hard_r(V_HARD_WEAR_CACHE_DIRTY); }
+fn dharafs_wear_cache_set_dirty(v: u32) -> u32 { return hard_w(V_HARD_WEAR_CACHE_DIRTY, v); }
+fn dharafs_recovery_active_get() -> u32 { return hard_r(V_HARD_RECOVERY_ACTIVE); }
+fn dharafs_recovery_active_set(v: u32) -> u32 { return hard_w(V_HARD_RECOVERY_ACTIVE, v); }
+fn dharafs_recovery_scan_cursor_get() -> u32 { return hard_r(V_HARD_RECOVERY_SCAN_CURSOR); }
+fn dharafs_recovery_scan_cursor_set(v: u32) -> u32 { return hard_w(V_HARD_RECOVERY_SCAN_CURSOR, v); }
+fn dharafs_recovery_read_fail_get() -> u32 { return hard_r(V_HARD_RECOVERY_READ_FAIL); }
+fn dharafs_recovery_read_fail_set(v: u32) -> u32 { return hard_w(V_HARD_RECOVERY_READ_FAIL, v); }
+fn dharafs_recovery_next_free_blk_found_get() -> u32 { return hard_r(V_HARD_RECOVERY_NEXT_FREE_BLK_FOUND); }
+fn dharafs_recovery_next_free_blk_found_set(v: u32) -> u32 { return hard_w(V_HARD_RECOVERY_NEXT_FREE_BLK_FOUND, v); }
+fn dharafs_recovery_highest_seq_found_get() -> u32 { return hard_r(V_HARD_RECOVERY_HIGHEST_SEQ_FOUND); }
+fn dharafs_recovery_highest_seq_found_set(v: u32) -> u32 { return hard_w(V_HARD_RECOVERY_HIGHEST_SEQ_FOUND, v); }
+fn dharafs_bb_persist_scratch_get() -> mut ref i64 { return addr_ref(hard_pget(P_HARD_BB_PERSIST_SCRATCH)); }
+fn dharafs_bb_persist_scratch_set(p: mut ref i64) -> i64 { return hard_pset(P_HARD_BB_PERSIST_SCRATCH, ref_addr(p)); }
+fn dharafs_snap_buf_get(which: u32) -> mut ref i64 {
+  if which >= (2 as u32) { return addr_ref(0); }
+  return addr_ref(hard_pget(P_HARD_SNAP_BUF_0 + (which as i64) * 8));
+}
+fn dharafs_snap_buf_set(which: u32, p: mut ref i64) -> i64 {
+  if which < (2 as u32) { let _ = hard_pset(P_HARD_SNAP_BUF_0 + (which as i64) * 8, ref_addr(p)); }
+  return 0;
+}
+fn dharafs_ptr_is_null(p: mut ref i64) -> u32 { return if ref_addr(p) == 0 { 1 as u32 } else { 0 as u32 }; }

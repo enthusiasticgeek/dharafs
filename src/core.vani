@@ -55,8 +55,6 @@
 // file path, so buf_primitives.vani is only ever processed once).
 use "./buf_primitives.vani";
 
-extern "C" fn dharafs_backend_read_block(block_num: i64, buf: mut ref i64) -> i64;
-extern "C" fn dharafs_backend_write_block(block_num: i64, buf: mut ref i64) -> i64;
 // Bootstrap-only sibling of dharafs_backend_read_block: ONE attempt,
 // no retry ladder -- used only by the hardening round's own metadata-
 // pool LOOKUPS (checkpoint/write-cursor/badblock/suspect), each of
@@ -67,11 +65,6 @@ extern "C" fn dharafs_backend_write_block(block_num: i64, buf: mut ref i64) -> i
 // consumer (or this package's own host test stub) can just alias it
 // to dharafs_backend_read_block -- identical behavior, no retry
 // ladder exists to skip in the first place.
-extern "C" fn dharafs_backend_read_block_once(block_num: i64, buf: mut ref i64) -> i64;
-extern "C" fn dharafs_alloc_bytes(n: i64) -> mut ref i64;
-extern "C" fn dharafs_log_puts(s: Str) -> i64;
-extern "C" fn dharafs_log_putc(c: i64) -> i64;
-extern "C" fn dharafs_log_put_hex32(v: u32) -> i64;
 
 // The media-encryption hook itself (dharafs_crypto_get_enabled/
 // _encrypt_block/_decrypt_block) is declared by whichever entry file
@@ -79,37 +72,13 @@ extern "C" fn dharafs_log_put_hex32(v: u32) -> i64;
 // scratch-buffer accessor is mechanical (not a hook), needed by
 // dharafs_block_read/write below regardless of which tier provides
 // the hook, so it lives here rather than in either entry file.
-extern "C" fn dharafs_crypto_scratch_ptr() -> mut ref i64;
 
-extern "C" fn test_fill_pattern(buf: mut ref i64, byte_count: i64) -> i64;
-extern "C" fn test_compare_buffers(a: mut ref i64, b: mut ref i64, byte_count: i64) -> i64;
 
 // Core filesystem state (next_block/next_seq/log_start, the
 // currently-active uid/gid, a running commit counter) -- mechanical,
 // provided by runtime/dharafs_runtime.c.
-extern "C" fn dharafs_state_get_next_block() -> u32;
-extern "C" fn dharafs_state_get_next_seq() -> u32;
-extern "C" fn dharafs_state_get_log_start() -> u32;
-extern "C" fn dharafs_state_set(next_block: u32, next_seq: u32) -> u32;
-extern "C" fn dharafs_state_set_log_start(log_start: u32) -> u32;
-extern "C" fn dharafs_user_get_uid() -> u32;
-extern "C" fn dharafs_user_get_gid() -> u32;
-extern "C" fn dharafs_user_set(uid: u32, gid: u32) -> u32;
-extern "C" fn dharafs_commit_count_increment() -> u32;
 
 // Scratch buffers (mechanical, provided by runtime/dharafs_runtime.c).
-extern "C" fn dharafs_sd_scratch_get() -> mut ref i64;
-extern "C" fn dharafs_path_scratch_get() -> mut ref i64;
-extern "C" fn dharafs_data_scratch_get() -> mut ref i64;
-extern "C" fn dharafs_stat_scratch_get() -> mut ref i64;
-extern "C" fn dharafs_dir_scratch_get() -> mut ref i64;
-extern "C" fn dharafs_log_path_scratch_get() -> mut ref i64;
-extern "C" fn dharafs_log_header_path_scratch_get() -> mut ref i64;
-extern "C" fn dharafs_log_header_data_scratch_get() -> mut ref i64;
-extern "C" fn dharafs_log_existing_scratch_get() -> mut ref i64;
-extern "C" fn dharafs_log_combined_scratch_get() -> mut ref i64;
-extern "C" fn dharafs_appendonly_check_scratch_get() -> mut ref i64;
-extern "C" fn dharafs_rename_new_path_scratch_get() -> mut ref i64;
 
 // Hashed directory index -- a pure O(1)-lookup accelerator for
 // dharafs_find_latest_block_raw with a GUARANTEED-correct fallback (a
@@ -117,39 +86,18 @@ extern "C" fn dharafs_rename_new_path_scratch_get() -> mut ref i64;
 // so it's safe to include unconditionally rather than needing to be
 // cut for a "minimal" consumer. Fixed-size table, mechanical,
 // provided by runtime/dharafs_runtime.c.
-extern "C" fn dirindex_get_valid_at(index: u32) -> i64;
-extern "C" fn dharafs_dirindex_capacity() -> i64;
-extern "C" fn dharafs_dirindex_complete_get() -> u32;
-extern "C" fn dharafs_dirindex_complete_set(v: u32) -> u32;
-extern "C" fn dharafs_dirindex_overflowed_get() -> u32;
-extern "C" fn dharafs_dirindex_overflowed_set(v: u32) -> u32;
-extern "C" fn dirindex_set_valid_at(index: u32, value: u32) -> i64;
-extern "C" fn dirindex_get_hash_at(index: u32) -> i64;
-extern "C" fn dirindex_set_hash_at(index: u32, value: u32) -> i64;
-extern "C" fn dirindex_get_pathlen_at(index: u32) -> i64;
-extern "C" fn dirindex_set_pathlen_at(index: u32, value: u32) -> i64;
-extern "C" fn dirindex_get_block_at(index: u32) -> i64;
-extern "C" fn dirindex_set_block_at(index: u32, value: u32) -> i64;
-extern "C" fn dirindex_get_path_byte(combined_index: u32) -> i64;
-extern "C" fn dirindex_set_path_byte(combined_index: u32, value: u32) -> i64;
 
 // Snapshots / versioned rollback -- fixed-size table, mechanical,
 // provided by runtime/dharafs_runtime.c.
-extern "C" fn snapshot_valid_get_at(index: u32) -> i64;
-extern "C" fn snapshot_valid_set_at(index: u32, value: u32) -> i64;
-extern "C" fn snapshot_pinned_seq_get_at(index: u32) -> i64;
-extern "C" fn snapshot_pinned_seq_set_at(index: u32, value: u32) -> i64;
-extern "C" fn snapshot_name_len_get_at(index: u32) -> i64;
-extern "C" fn snapshot_name_len_set_at(index: u32, value: u32) -> i64;
-extern "C" fn snapshot_get_name_byte(combined_index: u32) -> i64;
-extern "C" fn snapshot_set_name_byte(combined_index: u32, value: u32) -> i64;
 
 // Small pure constants/helpers -- zero OS dependency, included
 // directly rather than declared extern.
 // Slot count comes from the runtime (DHARAFS_DIRINDEX_SLOTS, default 4096
 // = 2x the 2048-block log: every possible path fits at <= 50% load).
-#[bounded_stack(bytes = 72)]
-#[wcet(cycles = 10)]
+// 2026-12-01: 72 -> 88: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=88)]
+// 2026-12-01: 10 -> 20: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=20)]
 fn dirindex_max_slots() -> i64 { return dharafs_dirindex_capacity(); }
 #[bounded_stack(bytes = 40)]
 #[wcet(cycles = 6)]
@@ -161,8 +109,10 @@ fn snapshot_max_slots() -> i64 { return 8; }
 #[wcet(cycles = 6)]
 fn snapshot_max_name_bytes() -> i64 { return 32; }
 
-#[bounded_stack(bytes = 108)]
-#[wcet(cycles = 120)]
+// 2026-12-01: 108 -> 176: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=176)]
+// 2026-12-01: 120 -> 330: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=330)]
 fn buf_write_u32_be(buf: mut ref i64, offset: i64, value: u32) -> i64 {
   let b0: u32 = value & (0xFF as u32);
   let b1: u32 = (value >> (8 as u32)) & (0xFF as u32);
@@ -175,8 +125,10 @@ fn buf_write_u32_be(buf: mut ref i64, offset: i64, value: u32) -> i64 {
   return 0;
 }
 
-#[bounded_stack(bytes = 100)]
-#[wcet(cycles = 94)]
+// 2026-12-01: 100 -> 168: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=168)]
+// 2026-12-01: 94 -> 240: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=240)]
 fn buf_read_u32_be(buf: mut ref i64, offset: i64) -> u32 {
   let b0: u32 = buf_read_byte(buf, offset as u32);
   let b1: u32 = buf_read_byte(buf, (offset + 1) as u32);
@@ -185,7 +137,8 @@ fn buf_read_u32_be(buf: mut ref i64, offset: i64) -> u32 {
   return (b0 << (24 as u32)) | (b1 << (16 as u32)) | (b2 << (8 as u32)) | b3;
 }
 
-#[bounded_stack(bytes = 112)]
+// 2026-12-01: 112 -> 184: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=184)]
 fn str_copy_to_buf(s: Str, out: mut ref i64) -> i64 {
   let n: i64 = str_len_bytes(s);
   let i: i64 = 0;
@@ -204,8 +157,10 @@ fn str_copy_to_buf(s: Str, out: mut ref i64) -> i64 {
 // are kept exactly as extracted rather than normalized to one, so a
 // card carrying real data written by DhruvaOS's own in-tree DharaFS
 // stays byte-compatible with this package's parse/build logic.
-#[bounded_stack(bytes = 108)]
-#[wcet(cycles = 120)]
+// 2026-12-01: 108 -> 176: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=176)]
+// 2026-12-01: 120 -> 330: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=330)]
 fn buf_write_u32_le(buf: mut ref i64, offset: i64, value: u32) -> i64 {
   let b0: u32 = value & (0xFF as u32);
   let b1: u32 = (value >> (8 as u32)) & (0xFF as u32);
@@ -218,8 +173,10 @@ fn buf_write_u32_le(buf: mut ref i64, offset: i64, value: u32) -> i64 {
   return 0;
 }
 
-#[bounded_stack(bytes = 100)]
-#[wcet(cycles = 94)]
+// 2026-12-01: 100 -> 168: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=168)]
+// 2026-12-01: 94 -> 240: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=240)]
 fn buf_read_u32_le(buf: mut ref i64, offset: i64) -> u32 {
   let b0: u32 = buf_read_byte(buf, offset as u32);
   let b1: u32 = buf_read_byte(buf, (offset + 1) as u32);
@@ -234,7 +191,8 @@ fn buf_read_u32_le(buf: mut ref i64, offset: i64) -> u32 {
 // record layouts), falling back to byte-at-a-time only for the
 // unaligned lead-in/trailing remainder. Never pass `byte_len` as a
 // bare `len` parameter name -- vani reserves that identifier.
-#[bounded_stack(bytes = 164)]
+// 2026-12-01: 164 -> 248: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=248)]
 fn buf_copy_bytes(dst: mut ref i64, dst_offset: u32, src: mut ref i64, src_offset: u32, byte_count: u32) -> i64 {
   let same_phase: i64 = if (dst_offset % (4 as u32)) == (src_offset % (4 as u32)) { 1 } else { 0 };
   let lead_bytes: u32 = if same_phase == 1 { ((4 as u32) - (dst_offset % (4 as u32))) % (4 as u32) } else { byte_count };
@@ -301,7 +259,8 @@ fn dharafs_block_read_raw(block_num: i64, buf: mut ref i64) -> i64 {
   return dharafs_ecc_verify_on_read(block_num, buf);
 }
 
-#[bounded_stack(bytes = 1837)]
+// 2026-12-01: 1837 -> 2024: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=2024)]
 fn dharafs_block_write_raw(block_num: i64, buf: mut ref i64) -> i64 {
   // Hardening round: compute/cache BCH parity BEFORE the real write,
   // matching DhruvaOS's own placement ("before any hardware register
@@ -395,7 +354,8 @@ fn dharafs_check_permission(owner_uid: u32, owner_gid: u32, mode: u32, req_uid: 
   return 0;
 }
 
-#[bounded_stack(bytes = 128)]
+// 2026-12-01: 128 -> 200: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=200)]
 fn dharafs_dirindex_reset() -> i64 {
   // An emptied index is not complete until a full scan (or a snapshot saved
   // complete) fills it again.
@@ -409,7 +369,8 @@ fn dharafs_dirindex_reset() -> i64 {
   return 0;
 }
 
-#[bounded_stack(bytes = 124)]
+// 2026-12-01: 124 -> 192: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=192)]
 fn dharafs_dirindex_hash(buf: mut ref i64, path_offset: i64, path_len: i64) -> u32 {
   let hash: u32 = 2166136261 as u32;
   let k: i64 = 0;
@@ -422,7 +383,8 @@ fn dharafs_dirindex_hash(buf: mut ref i64, path_offset: i64, path_len: i64) -> u
   return hash;
 }
 
-#[bounded_stack(bytes = 160)]
+// 2026-12-01: 160 -> 224: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=224)]
 fn dharafs_dirindex_path_matches(slot: i64, buf: mut ref i64, path_offset: i64, path_len: i64) -> i64 {
   if dirindex_get_pathlen_at(slot as u32) != path_len {
     return 0;
@@ -440,7 +402,8 @@ fn dharafs_dirindex_path_matches(slot: i64, buf: mut ref i64, path_offset: i64, 
   return matches;
 }
 
-#[bounded_stack(bytes = 276)]
+// 2026-12-01: 276 -> 352: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=352)]
 fn dharafs_dirindex_find_slot(buf: mut ref i64, path_offset: i64, path_len: i64, h: u32) -> i64 {
   let start: i64 = (h % (dirindex_max_slots() as u32)) as i64;
   let i: i64 = 0;
@@ -459,7 +422,8 @@ fn dharafs_dirindex_find_slot(buf: mut ref i64, path_offset: i64, path_len: i64,
   return 0 - 1;
 }
 
-#[bounded_stack(bytes = 352)]
+// 2026-12-01: 352 -> 432: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=432)]
 fn dharafs_dirindex_lookup_raw(path_buf: mut ref i64, path_len: i64) -> i64 {
   let h: u32 = dharafs_dirindex_hash(path_buf, 0, path_len);
   let slot: i64 = dharafs_dirindex_find_slot(path_buf, 0, path_len, h);
@@ -469,7 +433,8 @@ fn dharafs_dirindex_lookup_raw(path_buf: mut ref i64, path_len: i64) -> i64 {
   return dirindex_get_block_at(slot as u32);
 }
 
-#[bounded_stack(bytes = 428)]
+// 2026-12-01: 428 -> 520: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=520)]
 fn dharafs_dirindex_upsert(buf: mut ref i64, path_offset: i64, path_len: i64, block: i64) -> i64 {
   let h: u32 = dharafs_dirindex_hash(buf, path_offset, path_len);
   let existing: i64 = dharafs_dirindex_find_slot(buf, path_offset, path_len, h);
@@ -503,7 +468,8 @@ fn dharafs_dirindex_upsert(buf: mut ref i64, path_offset: i64, path_len: i64, bl
   return 0 - 1; // table full -- see this fn's own doc comment above
 }
 
-#[bounded_stack(bytes = 492)]
+// 2026-12-01: 492 -> 592: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=592)]
 fn dharafs_dirindex_upsert_raw(path_buf: mut ref i64, path_len: i64, block: i64) -> i64 {
   return dharafs_dirindex_upsert(path_buf, 0, path_len, block);
 }
@@ -888,7 +854,8 @@ fn dharafs_mode_blocks_overwrite(mode: u32) -> i64 {
   return dharafs_mode_blocks_delete(mode);
 }
 
-#[bounded_stack(bytes = 136)]
+// 2026-12-01: 136 -> 208: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=208)]
 fn dharafs_is_valid_append_only_write(old_buf: mut ref i64, old_len: i64, new_buf: mut ref i64, new_len: i64) -> i64 {
   if new_len < old_len {
     return 0;
@@ -1303,7 +1270,8 @@ fn dharafs_find_block_as_of_raw(path_buf: mut ref i64, path_len: i64, max_seq: u
   return best_block;
 }
 
-#[bounded_stack(bytes = 96)]
+// 2026-12-01: 96 -> 152: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=152)]
 fn dharafs_snapshot_reset() -> i64 {
   let i: i64 = 0;
   while i < snapshot_max_slots() {
@@ -1313,7 +1281,8 @@ fn dharafs_snapshot_reset() -> i64 {
   return 0;
 }
 
-#[bounded_stack(bytes = 160)]
+// 2026-12-01: 160 -> 224: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=224)]
 fn dharafs_snapshot_find_by_name_raw(name_buf: mut ref i64, name_len: i64) -> i64 {
   let i: i64 = 0;
   while i < snapshot_max_slots() {
@@ -1339,7 +1308,8 @@ fn dharafs_snapshot_find_by_name_raw(name_buf: mut ref i64, name_len: i64) -> i6
   return 0 - 1;
 }
 
-#[bounded_stack(bytes = 300)]
+// 2026-12-01: 300 -> 376: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=376)]
 fn dharafs_snapshot_create_raw(name_buf: mut ref i64, name_len: i64) -> i64 {
   if (name_len <= 0) || (name_len > snapshot_max_name_bytes()) {
     return 0 - 1;
@@ -1372,7 +1342,8 @@ fn dharafs_snapshot_create_raw(name_buf: mut ref i64, name_len: i64) -> i64 {
   return slot;
 }
 
-#[bounded_stack(bytes = 232)]
+// 2026-12-01: 232 -> 304: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=304)]
 fn dharafs_snapshot_delete_raw(name_buf: mut ref i64, name_len: i64) -> i64 {
   let slot: i64 = dharafs_snapshot_find_by_name_raw(name_buf, name_len);
   if slot < 0 {
@@ -1382,7 +1353,8 @@ fn dharafs_snapshot_delete_raw(name_buf: mut ref i64, name_len: i64) -> i64 {
   return 0;
 }
 
-#[bounded_stack(bytes = 232)]
+// 2026-12-01: 232 -> 304: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=304)]
 fn dharafs_snapshot_pinned_seq_raw(name_buf: mut ref i64, name_len: i64) -> i64 {
   let slot: i64 = dharafs_snapshot_find_by_name_raw(name_buf, name_len);
   if slot < 0 {
@@ -1405,7 +1377,8 @@ fn dharafs_snapshot_read_raw(path_buf: mut ref i64, path_len: i64, name_buf: mut
   return dharafs_read_from_block_raw(blk, out_buf);
 }
 
-#[bounded_stack(bytes = 388)]
+// 2026-12-01: 388 -> 472: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=472)]
 fn dharafs_snapshot_create(name: Str) -> i64 {
   let name_len: i64 = str_len_bytes(name);
   if (name_len <= 0) || (name_len > 32) {
@@ -1420,7 +1393,8 @@ fn dharafs_snapshot_create(name: Str) -> i64 {
   return dharafs_snapshot_create_raw(name_buf, name_len);
 }
 
-#[bounded_stack(bytes = 320)]
+// 2026-12-01: 320 -> 400: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=400)]
 fn dharafs_snapshot_delete(name: Str) -> i64 {
   let name_len: i64 = str_len_bytes(name);
   if (name_len <= 0) || (name_len > 32) {
@@ -2040,7 +2014,8 @@ fn dharafs_rename(old_path: Str, new_path: Str) -> i64 {
   return dharafs_rename_raw(old_buf, old_len, new_buf, new_len);
 }
 
-#[bounded_stack(bytes = 124)]
+// 2026-12-01: 124 -> 200: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=200)]
 fn dharafs_verified_companion_path_raw(path_buf: mut ref i64, path_len: i64, out_buf: mut ref i64) -> i64 {
   if (path_len + 7) > 32 {
     return 0 - 1;
@@ -2090,8 +2065,10 @@ fn dharafs_log_retention_count() -> i64 {
   return 5;
 }
 
-#[bounded_stack(bytes = 108)]
-#[wcet(cycles = 472)]
+// 2026-12-01: 108 -> 176: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=176)]
+// 2026-12-01: 472 -> 730: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=730)]
 fn dharafs_log_write_index_digits(out_buf: mut ref i64, offset: i64, index: u32) -> i64 {
   let d0: u32 = (index / (1000 as u32)) % (10 as u32);
   let d1: u32 = (index / (100 as u32)) % (10 as u32);
@@ -2104,7 +2081,8 @@ fn dharafs_log_write_index_digits(out_buf: mut ref i64, offset: i64, index: u32)
   return 0;
 }
 
-#[bounded_stack(bytes = 228)]
+// 2026-12-01: 228 -> 312: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=312)]
 fn dharafs_log_path_raw(name_buf: mut ref i64, name_len: i64, index: u32, out_buf: mut ref i64) -> i64 {
   let total_len: i64 = 15 + name_len;
   if total_len > 32 {
@@ -2133,7 +2111,8 @@ fn dharafs_log_path_raw(name_buf: mut ref i64, name_len: i64, index: u32, out_bu
   return total_len;
 }
 
-#[bounded_stack(bytes = 140)]
+// 2026-12-01: 140 -> 216: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=216)]
 fn dharafs_log_header_path_raw(name_buf: mut ref i64, name_len: i64, out_buf: mut ref i64) -> i64 {
   let total_len: i64 = 10 + name_len;
   if total_len > 32 {
@@ -2401,7 +2380,8 @@ fn dharafs_multiblock_crash_consistency_self_test() -> i64 {
   return 0;
 }
 
-#[bounded_stack(bytes = 188)]
+// 2026-12-01: 188 -> 264: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=264)]
 fn dharafs_dirlist_seen_contains(seen: mut ref i64, count: i64, path_buf: mut ref i64, seg_start: i64, seg_len: i64) -> i64 {
   let idx: i64 = 0;
   while idx < count {
@@ -2427,7 +2407,8 @@ fn dharafs_dirlist_seen_contains(seen: mut ref i64, count: i64, path_buf: mut re
   return 0;
 }
 
-#[bounded_stack(bytes = 152)]
+// 2026-12-01: 152 -> 224: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=224)]
 fn dharafs_dirlist_segment_equals(query_buf: mut ref i64, query_len: i64, path_buf: mut ref i64, seg_start: i64, seg_len: i64) -> i64 {
   if query_len != seg_len {
     return 0;
@@ -2856,7 +2837,8 @@ fn dharafs_list(prefix: Str) -> i64 {
   return 0;
 }
 
-#[bounded_stack(bytes = 108)]
+// 2026-12-01: 108 -> 176: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=176)]
 fn dharafs_print_data(buf: mut ref i64, byte_len: i64) -> i64 {
   let i: i64 = 0;
   while i < byte_len {

@@ -13,13 +13,6 @@ use "../../vani-galois/src/lib.vani";
 // sector cache (sector_num/dirty/buf) plus the one-shot skip-protect
 // flag core.vani's dharafs_block_write_raw captures-and-clears on
 // every write.
-extern "C" fn dharafs_ecc_cache_get_sector_num() -> u32;
-extern "C" fn dharafs_ecc_cache_set_sector_num(v: u32) -> u32;
-extern "C" fn dharafs_ecc_cache_get_dirty() -> u32;
-extern "C" fn dharafs_ecc_cache_set_dirty(v: u32) -> u32;
-extern "C" fn dharafs_ecc_cache_buf_get() -> mut ref i64;
-extern "C" fn dharafs_ecc_skip_next_protect_set(v: u32) -> u32;
-extern "C" fn dharafs_ecc_skip_next_protect_get_and_clear() -> u32;
 
 #[bounded_stack(bytes = 36)]
 #[wcet(cycles = 7)]
@@ -31,7 +24,8 @@ fn dharafs_ecc_param_m() -> i64 { return 13; }
 #[wcet(cycles = 6)]
 fn dharafs_ecc_param_t() -> i64 { return 8; }
 #[bounded_stack(bytes = 40)]
-#[wcet(cycles = 11)]
+// 2026-12-01: 11 -> 20: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=20)]
 fn dharafs_ecc_param_data_bits() -> i64 { return 512 * 8; }
 #[bounded_stack(bytes = 40)]
 #[wcet(cycles = 6)]
@@ -93,13 +87,15 @@ fn dharafs_ecc_in_scope(block_num: i64) -> i64 {
 }
 
 #[bounded_stack(bytes = 88)]
-#[wcet(cycles = 73)]
+// 2026-12-01: 73 -> 90: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=90)]
 fn dharafs_ecc_table_sector_for(block_num: i64) -> i64 {
   return dharafs_ecc_table_base() + (block_num / 16);
 }
 
 #[bounded_stack(bytes = 48)]
-#[wcet(cycles = 62)]
+// 2026-12-01: 62 -> 80: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=80)]
 fn dharafs_ecc_table_offset_for(block_num: i64) -> i64 {
   return (block_num % 16) * 32;
 }
@@ -119,7 +115,8 @@ fn dharafs_ecc_table_offset_for(block_num: i64) -> i64 {
 // tradeoff: a failed table read/write only degrades to "can't correct
 // this sector's blocks until next successful access," never a
 // correctness bug.
-#[bounded_stack(bytes = 124)]
+// 2026-12-01: 124 -> 368: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=368)]
 fn dharafs_ecc_cache_ensure(sector_num: i64) -> i64 {
   let cur: u32 = dharafs_ecc_cache_get_sector_num();
   if (cur as i64) == sector_num {
@@ -158,8 +155,10 @@ fn dharafs_ecc_cache_ensure(sector_num: i64) -> i64 {
 // correct data REJECTED, and on DhruvaOS escalated to a permanent bad-
 // block mark. dharafs_ecc_protect_on_write now writes through (calls
 // this on every protected write); see test_ecc_parity_survives_crash.
-#[bounded_stack(bytes = 92)]
-#[wcet(cycles = 78)]
+// 2026-12-01: 92 -> 264: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=264)]
+// 2026-12-01: 78 -> 6490: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=6490)]
 fn dharafs_ecc_cache_flush() -> i64 {
   let cur: u32 = dharafs_ecc_cache_get_sector_num();
   if (cur != (0 as u32)) && (dharafs_ecc_cache_get_dirty() == (1 as u32)) {
@@ -190,12 +189,9 @@ fn dharafs_ecc_cache_flush() -> i64 {
 // disables itself. Reads: syndromes are all zero exactly when re-encoding
 // reproduces the stored parity, so a clean block costs one fast encode + a
 // 13-byte compare; bch_decode_correct runs only on a mismatch.
-extern "C" fn dharafs_ecc_fast_table_get() -> mut ref i64;
-extern "C" fn dharafs_ecc_fast_table_set(p: mut ref i64) -> i64;
-extern "C" fn dharafs_ecc_fast_state_get() -> u32;
-extern "C" fn dharafs_ecc_fast_state_set(v: u32) -> u32;
 
-#[bounded_stack(bytes = 260)]
+// 2026-12-01: 260 -> 312: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=312)]
 fn dharafs_ecc_fast_build_table(table: mut ref i64) -> i64 {
   let gen: [u8; 32] = dharafs_ecc_gen_poly();
   let x: i64 = 0;
@@ -224,7 +220,8 @@ fn dharafs_ecc_fast_build_table(table: mut ref i64) -> i64 {
   return 0;
 }
 
-#[bounded_stack(bytes = 240)]
+// 2026-12-01: 240 -> 288: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=288)]
 fn dharafs_ecc_fast_parity(table: mut ref i64, buf: mut ref i64, out: mut ref [u8; 32]) -> i64 {
   let r: [u8; 32] = bch_zero32_bytes();
   let b: i64 = 511;
@@ -243,7 +240,8 @@ fn dharafs_ecc_fast_parity(table: mut ref i64, buf: mut ref i64, out: mut ref [u
   return 0;
 }
 
-#[bounded_stack(bytes = 1037)]
+// 2026-12-01: 1037 -> 1144: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=1144)]
 fn dharafs_ecc_fast_ensure() -> i64 {
   let st: u32 = dharafs_ecc_fast_state_get();
   if st == (1 as u32) { return 1; }
@@ -281,7 +279,8 @@ fn dharafs_ecc_fast_ensure() -> i64 {
   return 0;
 }
 
-#[bounded_stack(bytes = 1769)]
+// 2026-12-01: 1769 -> 1952: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=1952)]
 fn dharafs_ecc_protect_on_write(block_num: i64, buf: mut ref i64, skip_protect: u32) -> i64 {
   if dharafs_ecc_in_scope(block_num) == 0 {
     return 0;
@@ -398,7 +397,8 @@ fn dharafs_ecc_verify_on_read(block_num: i64, buf: mut ref i64) -> i64 {
 // potentially very slow -- see DhruvaOS's own history of this exact
 // bug). ECC correction is kept (it's a free, RAM-only decode).
 #[bounded_stack(bytes = 2148)]
-#[wcet(cycles = 19)]
+// 2026-12-01: 19 -> 6550: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=6550)]
 fn dharafs_block_read_once_with_ecc(block_num: i64, buf: mut ref i64) -> i64 {
   let result: i64 = dharafs_backend_read_block_once(block_num, buf);
   return if result == 0 { dharafs_ecc_verify_on_read(block_num, buf) } else { result };

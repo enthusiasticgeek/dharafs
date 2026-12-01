@@ -1,14 +1,39 @@
-// Raw byte/word access into a `mut ref i64` -- vani has no built-in
-// way to do this directly. Mechanical, zero OS dependency -- provided
-// by runtime/dharafs_runtime.c. Shared by core.vani and crypto.vani
-// (both `use` this file rather than declaring these directly) so a
-// program combining both (src/lib_tier2.vani and friends) doesn't hit
-// vani's "function already defined" duplicate-declaration check --
-// `use` deduplicates by resolved file path, so this file is only ever
-// processed once regardless of how many other files pull it in.
+// Raw byte/word access into a buffer handed around as `mut ref i64`.
+// 2026-12-01: vani definitions (were extern, from runtime/dharafs_runtime.c).
+// Shared by core.vani and crypto.vani -- both `use` this file; `use`
+// deduplicates by path, so it is processed once per program.
+//
+// Little-endian byte composition for the u32 accessors: correct at any
+// alignment, on any host.
 
-extern "C" fn buf_read_byte(buf: mut ref i64, offset: u32) -> u32;
-extern "C" fn buf_write_byte(buf: mut ref i64, offset: u32, value: u32) -> u32;
-extern "C" fn buf_read_u32(buf: mut ref i64, offset: u32) -> u32;
-extern "C" fn buf_write_u32(buf: mut ref i64, offset: u32, value: u32) -> u32;
-extern "C" fn buf_checksum(buf: mut ref i64, start_offset: u32, byte_len: u32) -> u32;
+fn buf_write_byte(buf: mut ref i64, offset: u32, value: u32) -> u32 {
+  let _ = mmio_write_u8(ref_addr(buf) + (offset as i64), (value & (0xFF as u32)) as u8);
+  return 0 as u32;
+}
+fn buf_read_byte(buf: mut ref i64, offset: u32) -> u32 {
+  return mmio_read_u8(ref_addr(buf) + (offset as i64)) as u32;
+}
+fn buf_write_u32(buf: mut ref i64, offset: u32, value: u32) -> u32 {
+  let a: i64 = ref_addr(buf) + (offset as i64);
+  let _ = mmio_write_u8(a, (value & (0xFF as u32)) as u8);
+  let _ = mmio_write_u8(a + 1, ((value >> (8 as u32)) & (0xFF as u32)) as u8);
+  let _ = mmio_write_u8(a + 2, ((value >> (16 as u32)) & (0xFF as u32)) as u8);
+  let _ = mmio_write_u8(a + 3, ((value >> (24 as u32)) & (0xFF as u32)) as u8);
+  return 0 as u32;
+}
+fn buf_read_u32(buf: mut ref i64, offset: u32) -> u32 {
+  let a: i64 = ref_addr(buf) + (offset as i64);
+  return (mmio_read_u8(a) as u32) | ((mmio_read_u8(a + 1) as u32) << (8 as u32)) | ((mmio_read_u8(a + 2) as u32) << (16 as u32)) | ((mmio_read_u8(a + 3) as u32) << (24 as u32));
+}
+// rotate-left-by-1-then-add mix (the upstream ARM `ror #31`)
+fn buf_checksum(buf: mut ref i64, start_offset: u32, byte_len: u32) -> u32 {
+  let a: i64 = ref_addr(buf);
+  let csum: u32 = 0 as u32;
+  let i: u32 = start_offset;
+  let end: u32 = start_offset + byte_len;
+  while i < end {
+    csum = wrapping_add((csum << (1 as u32)) | (csum >> (31 as u32)), mmio_read_u8(a + (i as i64)) as u32);
+    i = i + (1 as u32);
+  }
+  return csum;
+}

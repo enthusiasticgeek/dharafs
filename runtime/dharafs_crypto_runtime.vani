@@ -1,0 +1,37 @@
+// dharafs_crypto_runtime.vani -- SHA-256 / HMAC / PBKDF2 scratch (src/crypto.vani)
+//
+// 2026-12-01: ported from runtime/dharafs_crypto_runtime.c (deleted). DharaFS is written
+// in vani end to end: state lives in `static` storage, buffers are
+// handed out with addr_ref, byte access goes through ref_addr + the
+// mmio_read/write builtins.
+
+
+static SHA256_H_SCRATCH_STORE: [u8; 32];   // scratch: 32 bytes
+fn sha256_h_scratch_get() -> mut ref i64 { return addr_ref(SHA256_H_SCRATCH_STORE); }
+
+static SHA256_K_SCRATCH_STORE: [u8; 256];   // scratch: 256 bytes
+fn sha256_k_scratch_get() -> mut ref i64 { return addr_ref(SHA256_K_SCRATCH_STORE); }
+
+static SHA256_W_SCRATCH_STORE: [u8; 256];   // scratch: 256 bytes
+fn sha256_w_scratch_get() -> mut ref i64 { return addr_ref(SHA256_W_SCRATCH_STORE); }
+
+static SHA256_PADDED_SCRATCH_STORE: [u8; 4168];   // scratch: 4168 bytes
+fn sha256_padded_scratch_get() -> mut ref i64 { return addr_ref(SHA256_PADDED_SCRATCH_STORE); }
+
+static HMAC_KEY_BLOCK_STORE: [u8; 64];   // scratch: 64 bytes
+fn hmac_key_block_ptr() -> mut ref i64 { return addr_ref(HMAC_KEY_BLOCK_STORE); }
+
+static HMAC_MSG_SCRATCH_STORE: [u8; 128];   // scratch: 128 bytes
+fn hmac_msg_scratch_ptr() -> mut ref i64 { return addr_ref(HMAC_MSG_SCRATCH_STORE); }
+
+static HMAC_INNER_HASH_STORE: [u8; 32];   // scratch: 32 bytes
+fn hmac_inner_hash_ptr() -> mut ref i64 { return addr_ref(HMAC_INNER_HASH_STORE); }
+
+static PBKDF2_SALT_CTR_STORE: [u8; 40];   // scratch: 36 bytes
+fn pbkdf2_salt_ctr_ptr() -> mut ref i64 { return addr_ref(PBKDF2_SALT_CTR_STORE); }
+
+static PBKDF2_U_STORE: [u8; 32];   // scratch: 32 bytes
+fn pbkdf2_u_ptr() -> mut ref i64 { return addr_ref(PBKDF2_U_STORE); }
+
+static PBKDF2_T_STORE: [u8; 32];   // scratch: 32 bytes
+fn pbkdf2_t_ptr() -> mut ref i64 { return addr_ref(PBKDF2_T_STORE); }

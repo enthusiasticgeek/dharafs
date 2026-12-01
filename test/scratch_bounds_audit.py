@@ -115,35 +115,29 @@ VANI_KEYWORDS = {"if", "while", "let", "return", "fn", "extern", "else"}
 MAX_DEPTH = 8
 
 
-def parse_c_scratch_buffers(runtime_dir):
-    """-> {accessor_fn_name: (declared_size, physical_capacity, c_file)}"""
-    buffers = {}
-    for path in sorted(glob.glob(os.path.join(runtime_dir, "*.c"))):
-        with open(path) as f:
-            lines = f.readlines()
-        # The _get/_ptr suffix is baked into each macro's own body
-        # (`NAME##_get` vs `NAME##_ptr`); both macro shapes used in
-        # this codebase are fixed, documented conventions, so hard-code
-        # them rather than parse the macro body generically.
-        macro_suffix = {"SCRATCH_BUF": "_get", "SCRATCH_BUF_PTR": "_ptr"}
-        for line in lines:
-            m = INVOKE_RE.match(line)
-            if not m:
-                continue
-            macro, name, size_s = m.group(1), m.group(2), m.group(3)
-            size = int(size_s)
-            capacity = ((size + 7) // 8) * 8
-            accessor = name + macro_suffix[macro]
-            buffers[accessor] = (size, capacity, path)
+VANI_STATIC_RE = re.compile(
+    r"^static\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*\[u8;\s*(\d+)\];(?:\s*//\s*scratch:\s*(\d+)\s*bytes)?", re.M)
+VANI_ACCESSOR_RE = re.compile(
+    r"^fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)\s*->\s*mut ref i64\s*\{\s*return addr_ref\(([A-Za-z_][A-Za-z0-9_]*)\);", re.M)
 
-        storage_sizes = {m.group(1): int(m.group(2)) for m in STORAGE_DECL_RE.finditer("".join(lines))}
-        for m in HANDWRITTEN_ACCESSOR_RE.finditer("".join(lines)):
-            accessor, varname = m.group(1), m.group(2)
-            if accessor in buffers or varname not in storage_sizes:
-                continue
-            size = storage_sizes[varname]
-            capacity = ((size + 7) // 8) * 8
-            buffers[accessor] = (size, capacity, path)
+
+def parse_c_scratch_buffers(runtime_dir):
+    """-> {accessor_fn_name: (declared_size, physical_capacity, file)}
+
+    2026-12-01: the runtime is vani (runtime/*.vani): a scratch buffer is
+    `static X: [u8; CAP];   // scratch: SIZE bytes` plus an accessor
+    `fn NAME() -> mut ref i64 { return addr_ref(X); }`. CAP is the
+    physical capacity (SIZE rounded up to 8, as the C version's
+    `((SIZE)+7)/8` int64 array did)."""
+    buffers = {}
+    for path in sorted(glob.glob(os.path.join(runtime_dir, "*.vani"))):
+        text = open(path).read()
+        statics = {m.group(1): (int(m.group(3) or m.group(2)), int(m.group(2))) for m in VANI_STATIC_RE.finditer(text)}
+        for m in VANI_ACCESSOR_RE.finditer(text):
+            accessor, store = m.group(1), m.group(2)
+            if store in statics:
+                size, capacity = statics[store]
+                buffers[accessor] = (size, capacity, path)
     return buffers
 
 
@@ -565,7 +559,7 @@ def main():
 
     buffers = parse_c_scratch_buffers(args.runtime_dir)
     if not buffers:
-        print(f"WARNING: no SCRATCH_BUF/SCRATCH_BUF_PTR accessors found under {args.runtime_dir}")
+        print(f"WARNING: no static scratch-buffer accessors found under {args.runtime_dir}")
 
     vani_files = sorted(glob.glob(os.path.join(args.src_dir, "*.vani")))
     function_defs = parse_function_defs(vani_files)

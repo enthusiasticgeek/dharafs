@@ -29,6 +29,8 @@
 //     --link-with test/host_stubs_scheduler_stub.c
 
 use "../src/lib_tier3.vani";
+use "./host_stubs.vani";
+use "./host_stubs_scheduler_stub.vani";
 
 fn main() -> i64 {
   let init_status: i64 = dharafs_init();

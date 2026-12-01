@@ -11,13 +11,6 @@
 
 // RAM state (runtime/dharafs_hardening_runtime.c): the 256-byte
 // bitmap buffer plus dirty/generation/pool-slot bookkeeping.
-extern "C" fn dharafs_badblock_bitmap_buf_get() -> mut ref i64;
-extern "C" fn dharafs_badblock_bitmap_dirty_get() -> u32;
-extern "C" fn dharafs_badblock_bitmap_dirty_set(v: u32) -> u32;
-extern "C" fn dharafs_badblock_bitmap_last_generation_get() -> u32;
-extern "C" fn dharafs_badblock_bitmap_last_generation_set(v: u32) -> u32;
-extern "C" fn dharafs_badblock_bitmap_last_pool_slot_get() -> u32;
-extern "C" fn dharafs_badblock_bitmap_last_pool_slot_set(v: u32) -> u32;
 
 // 8-way rotating pool, in the hardening round's own new metadata
 // region (see README.md for the full layout) -- no backward-
@@ -94,13 +87,12 @@ fn dharafs_badblock_bitmap_load() -> i64 {
 // something actually changed since the last load/persist (avoids
 // paying a real write for every single newly-classified block during
 // a scan that might classify many at once).
-extern "C" fn dharafs_bb_persist_scratch_get() -> mut ref i64;
-extern "C" fn dharafs_bb_persist_scratch_set(p: mut ref i64) -> i64;
-extern "C" fn dharafs_ptr_is_null(p: mut ref i64) -> u32;
-#[bounded_stack(bytes = 76)]
+// 2026-12-01: 76 -> 136: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=136)]
 #[wcet(cycles = 10)]
 fn ptr_to_u32_dfs(p: mut ref i64) -> u32 { return if dharafs_ptr_is_null(p) == (1 as u32) { 0 as u32 } else { 1 as u32 }; }
-#[bounded_stack(bytes = 1933)]
+// 2026-12-01: 1933 -> 2136: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=2136)]
 fn dharafs_badblock_bitmap_persist() -> i64 {
   if dharafs_badblock_bitmap_dirty_get() == (0 as u32) {
     return 0;
@@ -134,8 +126,10 @@ fn dharafs_badblock_bitmap_persist() -> i64 {
   return 0;
 }
 
-#[bounded_stack(bytes = 108)]
-#[wcet(cycles = 163)]
+// 2026-12-01: 108 -> 176: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=176)]
+// 2026-12-01: 163 -> 240: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=240)]
 fn dharafs_badblock_is_marked(blk: i64) -> i64 {
   if (blk < 0) || (blk >= 2048) {
     return 0;
@@ -147,8 +141,10 @@ fn dharafs_badblock_is_marked(blk: i64) -> i64 {
   return if (b & ((1 as u32) << bit_idx)) != (0 as u32) { 1 } else { 0 };
 }
 
-#[bounded_stack(bytes = 112)]
-#[wcet(cycles = 207)]
+// 2026-12-01: 112 -> 224: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=224)]
+// 2026-12-01: 207 -> 370: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
+#[wcet(cycles=370)]
 fn dharafs_badblock_mark(blk: i64) -> i64 {
   if (blk < 0) || (blk >= 2048) {
     return 0;
@@ -165,7 +161,8 @@ fn dharafs_badblock_mark(blk: i64) -> i64 {
   return 0;
 }
 
-#[bounded_stack(bytes = 2013)]
+// 2026-12-01: 2013 -> 2224: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
+#[bounded_stack(bytes=2224)]
 fn dharafs_badblock_clear(blk: i64) -> i64 {
   if (blk < 0) || (blk >= 2048) {
     return 0;
