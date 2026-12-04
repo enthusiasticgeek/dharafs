@@ -227,7 +227,7 @@ fn dharafs_ecc_fast_build_table(table: mut ref i64) -> i64 {
 
 // 2026-12-01: 240 -> 288: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
 #[bounded_stack(bytes=288)]
-fn dharafs_ecc_fast_parity(table: mut ref i64, buf: mut ref i64, out: mut ref [u8; 32]) -> i64 {
+fn dharafs_ecc_fast_parity(table: mut ref i64, buf: mut ref i64, out: mut ref [u8; 32], cpu_le: bool) -> i64 {
   // 2026-12-03: the 104-bit register lives in four u32 locals (machine
   // registers) instead of a [u8; 32] in RAM: per data byte one 8-bit shift
   // across the words + 4 table-word XORs, not a 13-byte array shift + 13
@@ -237,7 +237,9 @@ fn dharafs_ecc_fast_parity(table: mut ref i64, buf: mut ref i64, out: mut ref [u
   let w1: u32 = 0 as u32;
   let w2: u32 = 0 as u32;
   let w3: u32 = 0 as u32;
-  let aligned: bool = (ref_addr(buf) & 3) == 0;
+  // word reads of the data need an aligned buffer AND a little-endian CPU
+  // (byte 4k+3 = the word's top byte); otherwise assemble from bytes
+  let aligned: bool = cpu_le && ((ref_addr(buf) & 3) == 0);
   let wi: i64 = 127;
   while wi >= 0 {
     // data enters from byte 511 down; a word read gives 4 bytes at once
@@ -269,12 +271,16 @@ fn dharafs_ecc_fast_parity(table: mut ref i64, buf: mut ref i64, out: mut ref [u
 #[bounded_stack(bytes=1144)]
 fn dharafs_ecc_fast_ensure() -> i64 {
   let st: u32 = dharafs_ecc_fast_state_get();
-  if st == (1 as u32) { return 1; }
+  // 1 = ready (little-endian CPU), 3 = ready (big-endian), 2 = disabled
+  if (st == (1 as u32)) || (st == (3 as u32)) { return 1; }
   if st == (2 as u32) { return 0; }
   let table: mut ref i64 = dharafs_alloc_bytes(4096);   // built exactly once: 256 x 16-byte entries
   let _ = dharafs_ecc_fast_build_table(table);
   let _ = dharafs_ecc_fast_table_set(table);
   let probe: mut ref i64 = dharafs_alloc_bytes(512);
+  // CPU byte order, probed once (portable: no board config needed)
+  let _ = buf_write_u32(probe, 0 as u32, 0x11223344 as u32);
+  let cpu_le: bool = buf_read_byte(probe, 0 as u32) == (0x44 as u32);
   let gen: [u8; 32] = dharafs_ecc_gen_poly();
   let ok: i64 = 1;
   let pat: i64 = 0;
@@ -290,13 +296,13 @@ fn dharafs_ecc_fast_ensure() -> i64 {
     let ref_par: [u8; 32] = bch_zero32_bytes();
     let _ = bch_encode(ref plain, dharafs_ecc_param_data_bits(), ref gen, dharafs_ecc_param_parity_bits(), mut ref ref_par);
     let fast_par: [u8; 32] = bch_zero32_bytes();
-    let _ = dharafs_ecc_fast_parity(table, probe, mut ref fast_par);
+    let _ = dharafs_ecc_fast_parity(table, probe, mut ref fast_par, cpu_le);
     let q: i64 = 0;
     while q < 13 { if ref_par[q] != fast_par[q] { ok = 0; } q = q + 1; }
     pat = pat + 1;
   }
   if ok == 1 {
-    let _ = dharafs_ecc_fast_state_set(1 as u32);
+    let _ = dharafs_ecc_fast_state_set(if cpu_le { 1 as u32 } else { 3 as u32 });
     return 1;
   }
   let _ = dharafs_ecc_fast_state_set(2 as u32);
@@ -371,7 +377,7 @@ fn dharafs_ecc_protect_on_write(block_num: i64, buf: mut ref i64, skip_protect: 
   }
   let parity: [u8; 32] = bch_zero32_bytes();
   if dharafs_ecc_fast_ensure() == 1 {
-    let _ = dharafs_ecc_fast_parity(dharafs_ecc_fast_table_get(), buf, mut ref parity);
+    let _ = dharafs_ecc_fast_parity(dharafs_ecc_fast_table_get(), buf, mut ref parity, dharafs_ecc_fast_state_get() == (1 as u32));
   } else {
     let plain: [u8; 512] = [0 as u8; 512];
     let i: i64 = 0;
@@ -413,7 +419,7 @@ fn dharafs_ecc_verify_on_read(block_num: i64, buf: mut ref i64) -> i64 {
   let p1: i64 = dharafs_ecc_entry_slot_off(cache_buf, off, 1);
   if dharafs_ecc_fast_ensure() == 1 {
     let fp: [u8; 32] = bch_zero32_bytes();
-    let _ = dharafs_ecc_fast_parity(dharafs_ecc_fast_table_get(), buf, mut ref fp);
+    let _ = dharafs_ecc_fast_parity(dharafs_ecc_fast_table_get(), buf, mut ref fp, dharafs_ecc_fast_state_get() == (1 as u32));
     // clean against the current parity, or against the previous one (the
     // data write never landed: power lost after the entry was persisted)
     if (dharafs_ecc_slot_matches(cache_buf, p0, ref fp) == 1) || (dharafs_ecc_slot_matches(cache_buf, p1, ref fp) == 1) {

@@ -380,10 +380,14 @@ fn test_ecc_fast_encoder_matches_reference() -> i64 {
     }
     let ref_par: [u8; 32] = bch_zero32_bytes();
     let _ = bch_encode(ref plain, dharafs_ecc_param_data_bits(), ref gen, dharafs_ecc_param_parity_bits(), mut ref ref_par);
+    // both data paths: word reads (little-endian hosts) and byte assembly
+    // (the path a big-endian CPU takes) must match the reference encoder
     let fp: [u8; 32] = bch_zero32_bytes();
-    let _ = dharafs_ecc_fast_parity(dharafs_ecc_fast_table_get(), blk, mut ref fp);
+    let _ = dharafs_ecc_fast_parity(dharafs_ecc_fast_table_get(), blk, mut ref fp, dharafs_ecc_fast_state_get() == (1 as u32));
+    let fb: [u8; 32] = bch_zero32_bytes();
+    let _ = dharafs_ecc_fast_parity(dharafs_ecc_fast_table_get(), blk, mut ref fb, false);
     let q: i64 = 0;
-    while q < 32 { assert fp[q] == ref_par[q]; q = q + 1; }
+    while q < 32 { assert fp[q] == ref_par[q]; assert fb[q] == ref_par[q]; q = q + 1; }
     n = n + 1;
   }
   return 0;
