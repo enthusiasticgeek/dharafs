@@ -16,6 +16,7 @@ extern "C" fn dharafs_log_puts(s: Str) -> i64;
 extern "C" fn dharafs_log_putc(c: i64) -> i64;
 extern "C" fn dharafs_log_put_hex32(v: u32) -> i64;
 extern "C" fn dharafs_backend_now_us() -> u32;
+extern "C" fn dharafs_layout_base(rgn: i64) -> i64;   // where each region lives (src/layout.vani)
 extern "C" fn current_eff_prio() -> u32;
 extern "C" fn current_task_get() -> u32;
 extern "C" fn dharafs_crypto_get_enabled() -> u32;

@@ -21,20 +21,26 @@
 // RAM state (runtime/dharafs_hardening_runtime.c): one-sector cache,
 // same shape as src/ecc.vani's own.
 
-#[bounded_stack(bytes = 40)]
-#[wcet(cycles = 6)]
-fn dharafs_wear_table_base() -> i64 { return 4352; }
-#[bounded_stack(bytes = 88)]
+// 2026-12-04: 40 -> 160: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[bounded_stack(bytes=240)]
+// 2026-12-04: 6 -> 155: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[wcet(cycles=214)]
+fn dharafs_wear_table_base() -> i64 { return dharafs_layout_base(DHARAFS_REGION_WEAR_TABLE); }
+// 2026-12-04: 88 -> 208: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[bounded_stack(bytes=288)]
 // 2026-12-01: 73 -> 90: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
-#[wcet(cycles=90)]
+// 2026-12-04: 90 -> 222: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[wcet(cycles=281)]
 fn dharafs_wear_table_sector_for(erase_unit_num: i64) -> i64 { return dharafs_wear_table_base() + (erase_unit_num / 64); }
 #[bounded_stack(bytes = 48)]
 // 2026-12-01: 62 -> 80: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
 #[wcet(cycles=80)]
 fn dharafs_wear_table_offset_for(erase_unit_num: i64) -> i64 { return (erase_unit_num % 64) * 8; }
-#[bounded_stack(bytes = 40)]
-#[wcet(cycles = 6)]
-fn dharafs_wear_table_sector_count() -> i64 { return 32; } // ceil(2048/64)
+// 2026-12-04: 40 -> 288: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[bounded_stack(bytes=368)]
+// 2026-12-04: 6 -> 393: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[wcet(cycles=452)]
+fn dharafs_wear_table_sector_count() -> i64 { return dharafs_layout_region_blocks(DHARAFS_REGION_WEAR_TABLE); } // ceil(log end / 64)
 
 // Same one-sector-cache shape as src/ecc.vani's own dharafs_ecc_
 // cache_ensure/_flush, same reasoning (sparse table, mostly-sequential

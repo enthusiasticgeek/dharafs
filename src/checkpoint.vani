@@ -30,10 +30,12 @@
 #[bounded_stack(bytes = 40)]
 #[wcet(cycles = 6)]
 fn dharafs_checkpoint_pool_size() -> i64 { return 8; }
-#[bounded_stack(bytes = 48)]
-#[wcet(cycles = 12)]
+// 2026-12-04: 48 -> 168: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[bounded_stack(bytes=248)]
+// 2026-12-04: 12 -> 161: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[wcet(cycles=220)]
 fn dharafs_checkpoint_block_at(slot: i64) -> i64 {
-  return 4384 + slot;
+  return dharafs_layout_base(DHARAFS_REGION_CHECKPOINT) + slot;
 }
 
 struct DharaFsCheckpoint {
@@ -159,10 +161,12 @@ fn dharafs_checkpoint_write(generation: u32, log_start: u32, log_end: u32, slot:
 #[bounded_stack(bytes = 40)]
 #[wcet(cycles = 6)]
 fn dharafs_write_cursor_pool_size() -> i64 { return 8; }
-#[bounded_stack(bytes = 48)]
-#[wcet(cycles = 12)]
+// 2026-12-04: 48 -> 168: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[bounded_stack(bytes=248)]
+// 2026-12-04: 12 -> 161: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[wcet(cycles=220)]
 fn dharafs_write_cursor_block_at(slot: i64) -> i64 {
-  return 4392 + slot;
+  return dharafs_layout_base(DHARAFS_REGION_WRITE_CURSOR) + slot;
 }
 
 struct DharaFsWriteCursor {

@@ -129,23 +129,35 @@ the scan hasn't reached yet also returns "not found" during this window — an h
 answer for that specific path, not a slow-but-eventually-correct one, exactly like any other
 dirindex miss.
 
-### New on-disk block layout
+### On-disk block layout: chosen by the consumer
 
-All hardening-round metadata lives immediately after the existing Tier 2 media-crypto region
-(`src/media_crypto.vani`'s own `dharafs_crypto_meta_sector_for`, blocks 4000–4127), re-scaled
-from Dhruva OS's own geometry for this package's smaller 2048-block log region:
+Where each region lives is the consumer's decision (2026-12-04), the way a Zephyr board
+defines flash partitions or Linux an MTD partition table: you implement
+`dharafs_layout_base(rgn) -> i64` (see "What you must provide"), and DharaFS sizes each
+region from its own formats and the log size. `dharafs_init` checks the layout first
+(`dharafs_layout_validate`) and refuses to mount (returns `-100 - code`, touching no block)
+if a region overlaps the log or another region, or if the log is larger than the bad-block
+bitmap covers.
 
-| Region | Blocks | Pool width |
+| Region id (`src/layout.vani`) | Size | Pool width |
 |---|---|---|
-| BCH ECC table | 4224–4351 | — (128 sectors, 16 entries/sector) |
-| NAND-FTL wear table | 4352–4383 | — (32 sectors, 64 entries/sector) |
-| Checkpoint (Tier 1) | 4384–4391 | 8-way |
-| Write-cursor (Tier 2) | 4392–4399 | 8-way |
-| Bad-block bitmap | 4400–4407 | 8-way |
-| Suspect table | 4408–4415 | 8-way |
-| Dirindex snapshot (header + 24 data blocks) | 4416–4440 | — |
+| `DHARAFS_REGION_LOG_END` | the log is blocks `[1, value)`; value is an exclusive end, at most 2048 | — |
+| `DHARAFS_REGION_CRYPTO_META` | ceil(log end / 16) | — (Tier 2 media encryption) |
+| `DHARAFS_REGION_ECC_TABLE` | ceil(log end / 16) | — (16 entries/sector) |
+| `DHARAFS_REGION_WEAR_TABLE` | ceil(log end / 64) | — (64 entries/sector) |
+| `DHARAFS_REGION_CHECKPOINT` | 8 | 8-way |
+| `DHARAFS_REGION_WRITE_CURSOR` | 8 | 8-way |
+| `DHARAFS_REGION_BADBLOCK` | 8 | 8-way |
+| `DHARAFS_REGION_SUSPECT` | 8 | 8-way |
+| `DHARAFS_REGION_DIRINDEX` | 25 (header + 24 data blocks) | — |
 
-`test/host_stubs.vani`'s own `HOST_DISK_BLOCKS` (4480) covers this with headroom.
+`test/host_stubs.vani` returns the package's historical layout (log 1–2047, metadata at
+4000–4440 on a 4480-block virtual disk), which is a reasonable starting point for any
+device with room below block 4480.
+
+ECC parity entries are two-slot ("DEC2", 2026-12-04): the new parity and the one it
+replaces, persisted before the data write, so a power cut between the two writes can never
+make intact data read as uncorrectable. Older one-slot ("DECC") entries are still read.
 
 ## What this package does NOT include, on purpose
 
@@ -257,6 +269,7 @@ Always (block I/O, allocator, logging, clock):
 | `dharafs_log_puts(s: Str) -> i64` | Write a string to your log sink. |
 | `dharafs_log_putc(c: i64) -> i64` | Write one character to your log sink. |
 | `dharafs_log_put_hex32(v: u32) -> i64` | Write a `u32` as 8 hex digits to your log sink. |
+| `dharafs_layout_base(rgn: i64) -> i64` | Where region `rgn` starts on your medium (`DHARAFS_REGION_*` in `src/layout.vani`; for `DHARAFS_REGION_LOG_END`, the log's exclusive end). See "On-disk block layout". |
 
 `src/lib.vani` / `src/lib_verified.vani` / `src/lib_queued.vani` only (the other three
 entry points implement media encryption for real). Either `use

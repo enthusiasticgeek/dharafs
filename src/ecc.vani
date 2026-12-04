@@ -54,9 +54,11 @@ fn dharafs_ecc_gen_poly() -> [u8; 32] {
 // there's no analog of DhruvaOS's own kernel-slot exclusion to port;
 // the only exclusion needed is the ECC table's own backing blocks
 // (self-reference, below).
-#[bounded_stack(bytes = 40)]
-#[wcet(cycles = 6)]
-fn dharafs_ecc_scope_end() -> i64 { return 2048; }
+// 2026-12-04: 40 -> 200: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[bounded_stack(bytes=280)]
+// 2026-12-04: 6 -> 165: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[wcet(cycles=224)]
+fn dharafs_ecc_scope_end() -> i64 { return dharafs_layout_log_end(); }   // consumer layout (src/layout.vani)
 
 // Hardening-round metadata base: immediately after the existing
 // media-crypto metadata region (src/media_crypto.vani's own
@@ -64,15 +66,21 @@ fn dharafs_ecc_scope_end() -> i64 { return 2048; }
 // 2048-block log region) -- see README.md for the full new-region
 // layout table. 128 sectors = ceil(2048/16), same "16 packed 32-byte
 // entries per 512-byte sector" convention as DhruvaOS's own table.
-#[bounded_stack(bytes = 40)]
-#[wcet(cycles = 6)]
-fn dharafs_ecc_table_base() -> i64 { return 4224; }
-#[bounded_stack(bytes = 40)]
-#[wcet(cycles = 6)]
-fn dharafs_ecc_table_sector_count() -> i64 { return 128; } // ceil(2048/16)
+// 2026-12-04: 40 -> 160: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[bounded_stack(bytes=240)]
+// 2026-12-04: 6 -> 155: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[wcet(cycles=214)]
+fn dharafs_ecc_table_base() -> i64 { return dharafs_layout_base(DHARAFS_REGION_ECC_TABLE); }
+// 2026-12-04: 40 -> 288: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[bounded_stack(bytes=368)]
+// 2026-12-04: 6 -> 393: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[wcet(cycles=452)]
+fn dharafs_ecc_table_sector_count() -> i64 { return dharafs_layout_region_blocks(DHARAFS_REGION_ECC_TABLE); } // ceil(log end / 16)
 
-#[bounded_stack(bytes = 112)]
-#[wcet(cycles = 109)]
+// 2026-12-04: 112 -> 360: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[bounded_stack(bytes=440)]
+// 2026-12-04: 109 -> 566: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[wcet(cycles=1189)]
 fn dharafs_ecc_in_scope(block_num: i64) -> i64 {
   if block_num < 0 {
     return 0;
@@ -86,9 +94,11 @@ fn dharafs_ecc_in_scope(block_num: i64) -> i64 {
   return 1;
 }
 
-#[bounded_stack(bytes = 88)]
+// 2026-12-04: 88 -> 208: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[bounded_stack(bytes=288)]
 // 2026-12-01: 73 -> 90: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
-#[wcet(cycles=90)]
+// 2026-12-04: 90 -> 222: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[wcet(cycles=281)]
 fn dharafs_ecc_table_sector_for(block_num: i64) -> i64 {
   return dharafs_ecc_table_base() + (block_num / 16);
 }

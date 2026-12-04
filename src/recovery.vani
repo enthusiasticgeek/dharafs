@@ -29,9 +29,11 @@
 // dharafs_init uses the same value) -- shared here so the recovery
 // scan and dirindex forward-scan (src/checkpoint.vani) never need
 // their own separate copy of it.
-#[bounded_stack(bytes = 40)]
-#[wcet(cycles = 6)]
-fn dharafs_log_max_blk() -> i64 { return 2048; }
+// 2026-12-04: 40 -> 200: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[bounded_stack(bytes=280)]
+// 2026-12-04: 6 -> 165: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[wcet(cycles=224)]
+fn dharafs_log_max_blk() -> i64 { return dharafs_layout_log_end(); }
 
 // Persisted snapshot of the live dirindex -- written ONLY by a
 // consumer's own clean-shutdown path (alongside a checkpoint stamped
@@ -54,14 +56,20 @@ fn dharafs_dirindex_snapshot_slots_per_block() -> i64 { return 11; }
 #[bounded_stack(bytes = 40)]
 #[wcet(cycles = 6)]
 fn dharafs_dirindex_snapshot_data_blocks() -> i64 { return 24; }
-#[bounded_stack(bytes = 40)]
-#[wcet(cycles = 6)]
-fn dharafs_dirindex_snapshot_header_block() -> i64 { return 4416; }
-#[bounded_stack(bytes = 40)]
-#[wcet(cycles = 6)]
-fn dharafs_dirindex_snapshot_data_base() -> i64 { return 4417; }
-#[bounded_stack(bytes = 88)]
-#[wcet(cycles = 86)]
+// 2026-12-04: 40 -> 160: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[bounded_stack(bytes=240)]
+// 2026-12-04: 6 -> 155: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[wcet(cycles=214)]
+fn dharafs_dirindex_snapshot_header_block() -> i64 { return dharafs_layout_base(DHARAFS_REGION_DIRINDEX); }
+// 2026-12-04: 40 -> 160: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[bounded_stack(bytes=240)]
+// 2026-12-04: 6 -> 161: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[wcet(cycles=220)]
+fn dharafs_dirindex_snapshot_data_base() -> i64 { return dharafs_layout_base(DHARAFS_REGION_DIRINDEX) + 1; }
+// 2026-12-04: 88 -> 208: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[bounded_stack(bytes=288)]
+// 2026-12-04: 86 -> 241: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[wcet(cycles=300)]
 fn dharafs_dirindex_snapshot_block_for(slot: i64) -> i64 {
   return dharafs_dirindex_snapshot_data_base() + (slot / dharafs_dirindex_snapshot_slots_per_block());
 }

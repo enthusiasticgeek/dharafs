@@ -54,6 +54,7 @@
 // hit a duplicate-declaration error (`use` deduplicates by resolved
 // file path, so buf_primitives.vani is only ever processed once).
 use "./buf_primitives.vani";
+use "./layout.vani";
 
 // Bootstrap-only sibling of dharafs_backend_read_block: ONE attempt,
 // no retry ladder -- used only by the hardening round's own metadata-
@@ -482,6 +483,15 @@ fn dharafs_dirindex_upsert_raw(path_buf: mut ref i64, path_len: i64, block: i64)
 // own kernel_main.vani.
 #[bounded_stack(bytes = 3028)]
 fn dharafs_init() -> i64 {
+  // The consumer's layout (dharafs_layout_base) must be valid before the
+  // device is touched at all: overlapping regions would corrupt each other.
+  let layout_err: i64 = dharafs_layout_validate();
+  if layout_err != 0 {
+    let _ = dharafs_log_puts("DharaFS: invalid storage layout from dharafs_layout_base (code ");
+    let _ = dharafs_log_put_hex32(layout_err as u32);
+    let _ = dharafs_log_puts("), refusing to mount\n");
+    return 0 - 100 - layout_err;
+  }
   let _ = dharafs_recovery_read_fail_set(0 as u32);   // per-init: only this init's scan may set it
   let _ = dharafs_dirindex_reset();
   let _ = dharafs_snapshot_reset();

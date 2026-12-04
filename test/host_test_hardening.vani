@@ -249,6 +249,22 @@ fn test_ecc_entry_persisted_data_write_lost() -> i64 {
 }
 
 
+// 2026-12-04: the consumer chooses where the regions live
+// (dharafs_layout_base); a layout whose regions overlap must be refused
+// before the device is touched, and a valid one mounts.
+fn test_layout_overlap_refused() -> i64 {
+  assert dharafs_layout_validate() == 0;
+  let _ = host_layout_overlap(1);
+  assert dharafs_layout_validate() == 3;
+  let reads_before: i64 = host_read_count();
+  assert dharafs_init() == (0 - 103);
+  assert host_read_count() == reads_before;   // refused without any I/O
+  let _ = host_layout_overlap(0);
+  assert dharafs_init() == 0;
+  return 0;
+}
+
+
 // A transient read failure during the Tier-3 recovery scan must not hide
 // a record: the block must not be marked bad/empty, the failure must be
 // counted, compaction must refuse to judge liveness from that scan's
@@ -459,6 +475,7 @@ fn main() -> i64 {
   let _ = test_ecc_correction();
   let _ = test_ecc_parity_survives_crash();
   let _ = test_ecc_entry_persisted_data_write_lost();
+  let _ = test_layout_overlap_refused();
   let _ = test_checkpoint_and_write_cursor();
   let _ = test_badblock_suspect_classification();
   let _ = test_three_tier_boot_path();

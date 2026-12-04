@@ -47,11 +47,13 @@ use "./core.vani";
 // pre-existing plaintext. This metadata is itself stored in the clear
 // (it holds no secret, only a public counter and a MAC tag) --
 // keeping it unencrypted avoids a chicken-and-egg dependency on itself.
-#[bounded_stack(bytes = 48)]
+// 2026-12-04: 48 -> 168: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[bounded_stack(bytes=248)]
 // 2026-12-01: 60 -> 80: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
-#[wcet(cycles=80)]
+// 2026-12-04: 80 -> 212: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[wcet(cycles=271)]
 fn dharafs_crypto_meta_sector_for(block_num: i64) -> i64 {
-  return 4000 + (block_num / 16);
+  return dharafs_layout_base(DHARAFS_REGION_CRYPTO_META) + (block_num / 16);
 }
 
 #[bounded_stack(bytes = 48)]

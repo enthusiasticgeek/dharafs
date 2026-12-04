@@ -19,10 +19,12 @@
 #[bounded_stack(bytes = 40)]
 #[wcet(cycles = 6)]
 fn dharafs_badblock_bitmap_pool_size() -> i64 { return 8; }
-#[bounded_stack(bytes = 48)]
-#[wcet(cycles = 12)]
+// 2026-12-04: 48 -> 168: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[bounded_stack(bytes=248)]
+// 2026-12-04: 12 -> 161: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[wcet(cycles=220)]
 fn dharafs_badblock_bitmap_block_at(pool_idx: i64) -> i64 {
-  return 4400 + pool_idx;
+  return dharafs_layout_base(DHARAFS_REGION_BADBLOCK) + pool_idx;
 }
 
 // [0:4) checksum, [4:260) bitmap data (256 bytes = 2048 bits, one per
@@ -128,11 +130,13 @@ fn dharafs_badblock_bitmap_persist() -> i64 {
 }
 
 // 2026-12-01: 108 -> 176: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
-#[bounded_stack(bytes=176)]
+// 2026-12-04: 176 -> 236: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[bounded_stack(bytes=316)]
 // 2026-12-01: 163 -> 240: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
-#[wcet(cycles=240)]
+// 2026-12-04: 240 -> 386: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[wcet(cycles=445)]
 fn dharafs_badblock_is_marked(blk: i64) -> i64 {
-  if (blk < 0) || (blk >= 2048) {
+  if (blk < 0) || (blk >= dharafs_layout_log_end()) {
     return 0;
   }
   let ram: mut ref i64 = dharafs_badblock_bitmap_buf_get();
@@ -143,11 +147,13 @@ fn dharafs_badblock_is_marked(blk: i64) -> i64 {
 }
 
 // 2026-12-01: 112 -> 224: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
-#[bounded_stack(bytes=224)]
+// 2026-12-04: 224 -> 240: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[bounded_stack(bytes=320)]
 // 2026-12-01: 207 -> 370: the runtime accessors this calls are vani now, so their real cost is counted (externs were charged a flat estimate)
-#[wcet(cycles=370)]
+// 2026-12-04: 370 -> 489: region placement now comes from the consumer (dharafs_layout_base, src/layout.vani)
+#[wcet(cycles=548)]
 fn dharafs_badblock_mark(blk: i64) -> i64 {
-  if (blk < 0) || (blk >= 2048) {
+  if (blk < 0) || (blk >= dharafs_layout_log_end()) {
     return 0;
   }
   let ram: mut ref i64 = dharafs_badblock_bitmap_buf_get();
@@ -165,7 +171,7 @@ fn dharafs_badblock_mark(blk: i64) -> i64 {
 // 2026-12-01: 2013 -> 2224: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
 #[bounded_stack(bytes=2224)]
 fn dharafs_badblock_clear(blk: i64) -> i64 {
-  if (blk < 0) || (blk >= 2048) {
+  if (blk < 0) || (blk >= dharafs_layout_log_end()) {
     return 0;
   }
   let ram: mut ref i64 = dharafs_badblock_bitmap_buf_get();

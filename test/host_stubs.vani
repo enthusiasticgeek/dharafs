@@ -12,7 +12,7 @@ extern "C" fn clock() -> i64;   // CPU time; CLOCKS_PER_SEC is 1000000 on Linux,
 const HOST_DISK_BLOCKS: i64 = 4480;
 const HOST_DISK_BLOCK_BYTES: i64 = 512;
 static HOST_DISK: [u8; 2293760];          // HOST_DISK_BLOCKS x 512
-static HOST_STATE: [u8; 32];              // +0 fail_read_block (i64, -1 = none), +8 read count, +16 alloc count, +24 arena used
+static HOST_STATE: [u8; 40];              // +0 fail_read_block (i64, -1 = none), +8 read count, +16 alloc count, +24 arena used, +32 layout override
 const HOST_ARENA_BYTES: i64 = 67108864;
 static HOST_ARENA: [u8; 67108864];        // bump allocator: zeroed, never freed (calloc semantics)
 
@@ -25,6 +25,7 @@ fn host_set(o: i64, v: i64) -> i64 {
 // state starts all-zero; "no failing block" is -1, stored as fail+1
 fn host_fail_read_block(block_num: i64) -> i64 { return host_set(0, block_num + 1); }
 fn host_read_count() -> i64 { return host_get(8); }
+fn host_layout_overlap(on: i64) -> i64 { return host_set(32, on); }
 fn host_alloc_count() -> i64 { return host_get(16); }
 
 // one 512-byte block (const-bounded loop: library functions with WCET
@@ -54,6 +55,23 @@ fn host_virtual_disk_reset() -> i64 {
     let _ = mmio_write_u32(HOST_DISK + (w as i64) * 4, 0 as u32);
   }
   return 0;
+}
+
+// Storage layout for the host virtual disk -- the package's historical
+// default (log 1-2047, metadata 4000-4440). A real consumer returns its own
+// board's map (DhruvaOS: board/<board>/storage_layout.vani).
+fn dharafs_layout_base(rgn: i64) -> i64 {
+  if rgn == DHARAFS_REGION_LOG_END { return 2048; }
+  if rgn == DHARAFS_REGION_CRYPTO_META { return 4000; }
+  // test hook: a nonzero override moves the ECC table onto the wear table
+  if rgn == DHARAFS_REGION_ECC_TABLE { return if host_get(32) != 0 { 4352 } else { 4224 }; }
+  if rgn == DHARAFS_REGION_WEAR_TABLE { return 4352; }
+  if rgn == DHARAFS_REGION_CHECKPOINT { return 4384; }
+  if rgn == DHARAFS_REGION_WRITE_CURSOR { return 4392; }
+  if rgn == DHARAFS_REGION_BADBLOCK { return 4400; }
+  if rgn == DHARAFS_REGION_SUSPECT { return 4408; }
+  if rgn == DHARAFS_REGION_DIRINDEX { return 4416; }
+  return 0 - 1;
 }
 
 fn dharafs_alloc_bytes(n: i64) -> mut ref i64 {

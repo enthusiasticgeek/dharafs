@@ -1,0 +1,60 @@
+// src/layout.vani -- where DharaFS's regions live on the medium: a CONSUMER
+// decision (2026-12-04). Like Zephyr's flash partitions or Linux MTD
+// partitions, the board/OS that mounts DharaFS says where each region
+// starts through one seam, dharafs_layout_base(rgn); the package knows
+// each region's SIZE (fixed by its on-disk formats and the log size) and
+// refuses to mount a layout whose regions overlap. Before this file the
+// package hardcoded one layout (log 1-2047, metadata at 4000-4440), so a
+// device with anything else at those blocks could not use it unedited.
+//
+// Region ids passed to dharafs_layout_base:
+const DHARAFS_REGION_LOG_END: i64 = 0;       // the log is blocks [1, value): an exclusive END, not a base
+const DHARAFS_REGION_CRYPTO_META: i64 = 1;   // media-encryption counters (16 log blocks per sector)
+const DHARAFS_REGION_ECC_TABLE: i64 = 2;     // BCH parity table (16 log blocks per sector)
+const DHARAFS_REGION_WEAR_TABLE: i64 = 3;    // NAND-FTL wear table (64 erase units per sector)
+const DHARAFS_REGION_CHECKPOINT: i64 = 4;    // 8-slot checkpoint pool
+const DHARAFS_REGION_WRITE_CURSOR: i64 = 5;  // 8-slot write-cursor pool
+const DHARAFS_REGION_BADBLOCK: i64 = 6;      // 8-slot bad-block bitmap pool
+const DHARAFS_REGION_SUSPECT: i64 = 7;       // 8-slot suspect-table pool
+const DHARAFS_REGION_DIRINDEX: i64 = 8;      // dirindex snapshot: header + data blocks
+const DHARAFS_REGION_COUNT: i64 = 9;
+
+// The bad-block bitmap record holds 256 bytes = 2048 bits, one per log
+// block (src/badblock.vani): the largest log this on-disk format covers.
+fn dharafs_layout_max_log_end() -> i64 { return 2048; }
+
+fn dharafs_layout_log_end() -> i64 { return dharafs_layout_base(DHARAFS_REGION_LOG_END); }
+
+// Blocks each region occupies for this layout's log size.
+fn dharafs_layout_region_blocks(rgn: i64) -> i64 {
+  let log_end: i64 = dharafs_layout_log_end();
+  if (rgn == DHARAFS_REGION_CRYPTO_META) || (rgn == DHARAFS_REGION_ECC_TABLE) { return (log_end + 15) / 16; }
+  if rgn == DHARAFS_REGION_WEAR_TABLE { return (log_end + 63) / 64; }
+  if rgn == DHARAFS_REGION_DIRINDEX { return 1 + dharafs_dirindex_snapshot_data_blocks(); }
+  if (rgn >= DHARAFS_REGION_CHECKPOINT) && (rgn <= DHARAFS_REGION_SUSPECT) { return 8; }
+  return 0;
+}
+
+// 0 = usable; nonzero = the consumer's layout is invalid (dharafs_init then
+// refuses to touch the device): 1 = log size out of range, 2 = a region
+// overlaps the log, 3 = two regions overlap, 4 = negative base.
+fn dharafs_layout_validate() -> i64 {
+  let log_end: i64 = dharafs_layout_log_end();
+  if (log_end < 2) || (log_end > dharafs_layout_max_log_end()) { return 1; }
+  let a: i64 = 1;
+  while a < DHARAFS_REGION_COUNT {
+    let ab: i64 = dharafs_layout_base(a);
+    let an: i64 = dharafs_layout_region_blocks(a);
+    if ab < 0 { return 4; }
+    if ab < log_end { return 2; }
+    let b: i64 = a + 1;
+    while b < DHARAFS_REGION_COUNT {
+      let bb: i64 = dharafs_layout_base(b);
+      let bn: i64 = dharafs_layout_region_blocks(b);
+      if (ab < (bb + bn)) && (bb < (ab + an)) { return 3; }
+      b = b + 1;
+    }
+    a = a + 1;
+  }
+  return 0;
+}
