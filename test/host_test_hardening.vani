@@ -206,6 +206,49 @@ fn test_ecc_parity_survives_crash() -> i64 {
 }
 
 
+// 2026-12-04: the other side of the crash window. The new entry (DEC2:
+// new parity + the one it replaces) is persisted BEFORE the data write;
+// power lost right after it, so the disk still holds the OLD data. That
+// intact old data must read back clean, not UNCORRECTABLE. And a block
+// whose old one-parity "DECC" entry is still on disk keeps verifying.
+fn test_ecc_entry_persisted_data_write_lost() -> i64 {
+  let a: mut ref i64 = dharafs_alloc_bytes(512);
+  let b: mut ref i64 = dharafs_alloc_bytes(512);
+  let i: i64 = 0;
+  while i < 512 {
+    let _ = buf_write_byte(a, i as u32, ((i * 7) + 3) as u32);
+    let _ = buf_write_byte(b, i as u32, ((i * 31) + 5) as u32);
+    i = i + 1;
+  }
+  assert dharafs_block_write_raw(201, a) == 0;
+  // the rewrite's entry reaches the disk; the data write itself never does
+  assert dharafs_ecc_protect_on_write(201, b, 0 as u32) == 0;
+  let _ = dharafs_ecc_cache_set_sector_num(0 as u32);
+  let _ = dharafs_ecc_cache_set_dirty(0 as u32);
+  let r: mut ref i64 = dharafs_alloc_bytes(512);
+  assert dharafs_block_read_raw(201, r) == 0;
+  i = 0;
+  while i < 512 {
+    assert buf_read_byte(r, i as u32) == buf_read_byte(a, i as u32);
+    i = i + 1;
+  }
+  // and a real bit error in that old data is still corrected (via the
+  // previous-parity slot): flip 3 bits on disk, read, compare
+  let _ = buf_write_byte(a, 10 as u32, buf_read_byte(a, 10 as u32) ^ (0x81 as u32));
+  let _ = buf_write_byte(a, 300 as u32, buf_read_byte(a, 300 as u32) ^ (0x04 as u32));
+  assert dharafs_backend_write_block(201, a) == 0;   // raw: no ECC update
+  assert dharafs_block_read_raw(201, r) == 0;
+  let _ = buf_write_byte(a, 10 as u32, buf_read_byte(a, 10 as u32) ^ (0x81 as u32));
+  let _ = buf_write_byte(a, 300 as u32, buf_read_byte(a, 300 as u32) ^ (0x04 as u32));
+  i = 0;
+  while i < 512 {
+    assert buf_read_byte(r, i as u32) == buf_read_byte(a, i as u32);
+    i = i + 1;
+  }
+  return 0;
+}
+
+
 // A transient read failure during the Tier-3 recovery scan must not hide
 // a record: the block must not be marked bad/empty, the failure must be
 // counted, compaction must refuse to judge liveness from that scan's
@@ -411,6 +454,7 @@ fn test_stale_index_entry_does_not_return_other_file() -> i64 {
 fn main() -> i64 {
   let _ = test_ecc_correction();
   let _ = test_ecc_parity_survives_crash();
+  let _ = test_ecc_entry_persisted_data_write_lost();
   let _ = test_checkpoint_and_write_cursor();
   let _ = test_badblock_suspect_classification();
   let _ = test_three_tier_boot_path();

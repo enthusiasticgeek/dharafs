@@ -304,6 +304,56 @@ fn dharafs_ecc_fast_ensure() -> i64 {
   return 0;
 }
 
+// 2026-12-04: two-slot ECC entry ("DEC2") -- closes the crash window
+// between the data write and its parity write. A one-parity entry ("DECC",
+// still read) always has a window where the disk holds one version of the
+// data next to the other version's parity, and then INTACT data decodes as
+// uncorrectable (and is escalated toward a bad-block mark). DEC2 keeps the
+// new parity AND the one it replaces, and is made durable BEFORE the data
+// write, so the block on disk matches one of the two whenever power drops.
+//   +0  "DEC2"   +4..+16 current parity (13 B)   +17..+29 previous (13 B)
+//   +30 bit0 = previous slot valid                +31 0
+const DHARAFS_ECC_MAGIC_V1: u32 = 0x44454343;   // "DECC": t, m, 0, 0, parity at +8
+const DHARAFS_ECC_MAGIC_V2: u32 = 0x44454332;   // "DEC2"
+
+// Byte offset of the parity slot `slot` (0 = current, 1 = previous) of a
+// DEC2 entry, or of the single parity of a DECC entry; -1 = none.
+fn dharafs_ecc_entry_slot_off(cache_buf: mut ref i64, off: i64, slot: i64) -> i64 {
+  let magic: u32 = buf_read_u32_be(cache_buf, off);
+  if magic == DHARAFS_ECC_MAGIC_V1 { return if slot == 0 { off + 8 } else { 0 - 1 }; }
+  if magic != DHARAFS_ECC_MAGIC_V2 { return 0 - 1; }
+  if slot == 0 { return off + 4; }
+  if (buf_read_byte(cache_buf, (off + 30) as u32) & (1 as u32)) == (1 as u32) { return off + 17; }
+  return 0 - 1;
+}
+
+// Writes a DEC2 entry: `parity` becomes current, the entry's old current
+// parity (DEC2 or DECC) becomes previous.
+fn dharafs_ecc_entry_store(cache_buf: mut ref i64, off: i64, parity: ref [u8; 32]) -> i64 {
+  let prev_off: i64 = dharafs_ecc_entry_slot_off(cache_buf, off, 0);
+  let prev: [u8; 32] = bch_zero32_bytes();
+  if prev_off >= 0 {
+    for q from 0 to 13 { prev[q] = buf_read_byte(cache_buf, (prev_off + q) as u32) as u8; }
+  }
+  let _ = buf_write_u32_be(cache_buf, off, DHARAFS_ECC_MAGIC_V2);
+  for q from 0 to 13 {
+    let _ = buf_write_byte(cache_buf, (off + 4 + q) as u32, parity[q] as u32);
+    let _ = buf_write_byte(cache_buf, (off + 17 + q) as u32, prev[q] as u32);
+  }
+  let _ = buf_write_byte(cache_buf, (off + 30) as u32, if prev_off >= 0 { 1 as u32 } else { 0 as u32 });
+  let _ = buf_write_byte(cache_buf, (off + 31) as u32, 0 as u32);
+  return 0;
+}
+
+// 1 when the 13 parity bytes at cache_buf[poff..] equal fp[0..13]
+fn dharafs_ecc_slot_matches(cache_buf: mut ref i64, poff: i64, fp: ref [u8; 32]) -> i64 {
+  if poff < 0 { return 0; }
+  for q from 0 to 13 {
+    if (fp[q] as u32) != buf_read_byte(cache_buf, (poff + q) as u32) { return 0; }
+  }
+  return 1;
+}
+
 // 2026-12-01: 1769 -> 1952: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
 #[bounded_stack(bytes=1952)]
 fn dharafs_ecc_protect_on_write(block_num: i64, buf: mut ref i64, skip_protect: u32) -> i64 {
@@ -337,16 +387,7 @@ fn dharafs_ecc_protect_on_write(block_num: i64, buf: mut ref i64, skip_protect: 
   let _ = dharafs_ecc_cache_ensure(sector_num);
   let cache_buf: mut ref i64 = dharafs_ecc_cache_buf_get();
   let off: i64 = dharafs_ecc_table_offset_for(block_num);
-  let _ = buf_write_u32_be(cache_buf, off, 0x44454343 as u32); // "DECC"
-  let _ = buf_write_byte(cache_buf, (off + 4) as u32, dharafs_ecc_param_t() as u32);
-  let _ = buf_write_byte(cache_buf, (off + 5) as u32, dharafs_ecc_param_m() as u32);
-  let _ = buf_write_byte(cache_buf, (off + 6) as u32, 0 as u32);
-  let _ = buf_write_byte(cache_buf, (off + 7) as u32, 0 as u32);
-  let pi: i64 = 0;
-  while pi < 24 {
-    let _ = buf_write_byte(cache_buf, (off + 8 + pi) as u32, parity[pi] as u32);
-    pi = pi + 1;
-  }
+  let _ = dharafs_ecc_entry_store(cache_buf, off, ref parity);
   let _ = dharafs_ecc_cache_set_dirty(1 as u32);
   return dharafs_ecc_cache_flush(); // write-through, see dharafs_ecc_cache_flush
 }
@@ -365,18 +406,17 @@ fn dharafs_ecc_verify_on_read(block_num: i64, buf: mut ref i64) -> i64 {
   let _ = dharafs_ecc_cache_ensure(sector_num);
   let cache_buf: mut ref i64 = dharafs_ecc_cache_buf_get();
   let off: i64 = dharafs_ecc_table_offset_for(block_num);
-  let magic: u32 = buf_read_u32_be(cache_buf, off);
-  if magic != (0x44454343 as u32) {
-    return 0;
+  let p0: i64 = dharafs_ecc_entry_slot_off(cache_buf, off, 0);
+  if p0 < 0 {
+    return 0;   // no entry: written before ECC, or erased
   }
+  let p1: i64 = dharafs_ecc_entry_slot_off(cache_buf, off, 1);
   if dharafs_ecc_fast_ensure() == 1 {
     let fp: [u8; 32] = bch_zero32_bytes();
     let _ = dharafs_ecc_fast_parity(dharafs_ecc_fast_table_get(), buf, mut ref fp);
-    let same: i64 = 1;
-    for q from 0 to 13 {
-      if (fp[q] as u32) != buf_read_byte(cache_buf, (off + 8 + q) as u32) { same = 0; }
-    }
-    if same == 1 {
+    // clean against the current parity, or against the previous one (the
+    // data write never landed: power lost after the entry was persisted)
+    if (dharafs_ecc_slot_matches(cache_buf, p0, ref fp) == 1) || (dharafs_ecc_slot_matches(cache_buf, p1, ref fp) == 1) {
       return 0;
     }
   }
@@ -384,12 +424,19 @@ fn dharafs_ecc_verify_on_read(block_num: i64, buf: mut ref i64) -> i64 {
   for i from 0 to 512 {
     plain[i] = buf_read_byte(buf, i as u32) as u8;
   }
-  let parity: [u8; 32] = bch_zero32_bytes();
-  for pi from 0 to 24 {
-    parity[pi] = buf_read_byte(cache_buf, (off + 8 + pi) as u32) as u8;
+  let corrected: i64 = 0 - 1;
+  for slot from 0 to 2 {
+    let poff: i64 = if slot == 0 { p0 } else { p1 };
+    if (corrected < 0) && (poff >= 0) {
+      // bch_decode_correct leaves plain/parity untouched when it fails
+      let parity: [u8; 32] = bch_zero32_bytes();
+      for pi from 0 to 13 {
+        parity[pi] = buf_read_byte(cache_buf, (poff + pi) as u32) as u8;
+      }
+      corrected = bch_decode_correct(mut ref plain, dharafs_ecc_param_data_bits(), mut ref parity, dharafs_ecc_param_parity_bits(),
+                                     dharafs_ecc_param_prim_poly(), dharafs_ecc_param_m(), dharafs_ecc_param_t());
+    }
   }
-  let corrected: i64 = bch_decode_correct(mut ref plain, dharafs_ecc_param_data_bits(), mut ref parity, dharafs_ecc_param_parity_bits(),
-                                          dharafs_ecc_param_prim_poly(), dharafs_ecc_param_m(), dharafs_ecc_param_t());
   if corrected > 0 {
     for j from 0 to 512 {
       let _ = buf_write_byte(buf, j as u32, plain[j] as u32);
