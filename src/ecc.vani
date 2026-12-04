@@ -213,8 +213,13 @@ fn dharafs_ecc_fast_build_table(table: mut ref i64) -> i64 {
       }
       shift_n = shift_n + 1;
     }
-    let b: i64 = 0;
-    while b < 13 { let _ = buf_write_byte(table, (x * 13 + b) as u32, reg[b] as u32); b = b + 1; }
+    // 16-byte entry = the 13 register bytes as 4 little-endian words
+    // (word 3 holds only R[12]), so the encoder XORs whole words
+    let e: u32 = (x * 16) as u32;
+    let _ = buf_write_u32(table, e, (reg[0] as u32) | ((reg[1] as u32) << (8 as u32)) | ((reg[2] as u32) << (16 as u32)) | ((reg[3] as u32) << (24 as u32)));
+    let _ = buf_write_u32(table, e + (4 as u32), (reg[4] as u32) | ((reg[5] as u32) << (8 as u32)) | ((reg[6] as u32) << (16 as u32)) | ((reg[7] as u32) << (24 as u32)));
+    let _ = buf_write_u32(table, e + (8 as u32), (reg[8] as u32) | ((reg[9] as u32) << (8 as u32)) | ((reg[10] as u32) << (16 as u32)) | ((reg[11] as u32) << (24 as u32)));
+    let _ = buf_write_u32(table, e + (12 as u32), reg[12] as u32);
     x = x + 1;
   }
   return 0;
@@ -223,20 +228,40 @@ fn dharafs_ecc_fast_build_table(table: mut ref i64) -> i64 {
 // 2026-12-01: 240 -> 288: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
 #[bounded_stack(bytes=288)]
 fn dharafs_ecc_fast_parity(table: mut ref i64, buf: mut ref i64, out: mut ref [u8; 32]) -> i64 {
-  let r: [u8; 32] = bch_zero32_bytes();
-  let b: i64 = 511;
-  while b >= 0 {
-    let x: i64 = (((r[12] as u32) ^ buf_read_byte(buf, b as u32)) & (0xff as u32)) as i64;
-    let k: i64 = 12;
-    while k > 0 { r[k] = r[k - 1]; k = k - 1; }
-    r[0] = 0 as u8;
-    let t0: i64 = x * 13;
-    let j: i64 = 0;
-    while j < 13 { r[j] = ((r[j] as u32) ^ buf_read_byte(table, (t0 + j) as u32)) as u8; j = j + 1; }
-    b = b - 1;
+  // 2026-12-03: the 104-bit register lives in four u32 locals (machine
+  // registers) instead of a [u8; 32] in RAM: per data byte one 8-bit shift
+  // across the words + 4 table-word XORs, not a 13-byte array shift + 13
+  // byte-table reads. Same bit order and result as the byte version (the
+  // first-use self-check against bch_encode still guards it).
+  let w0: u32 = 0 as u32;
+  let w1: u32 = 0 as u32;
+  let w2: u32 = 0 as u32;
+  let w3: u32 = 0 as u32;
+  let aligned: bool = (ref_addr(buf) & 3) == 0;
+  let wi: i64 = 127;
+  while wi >= 0 {
+    // data enters from byte 511 down; a word read gives 4 bytes at once
+    let dw: u32 = if aligned { buf_read_u32(buf, (wi * 4) as u32) } else {
+      buf_read_byte(buf, (wi * 4) as u32) | (buf_read_byte(buf, (wi * 4 + 1) as u32) << (8 as u32))
+        | (buf_read_byte(buf, (wi * 4 + 2) as u32) << (16 as u32)) | (buf_read_byte(buf, (wi * 4 + 3) as u32) << (24 as u32))
+    };
+    let sh: i64 = 24;
+    while sh >= 0 {
+      let e: u32 = (((w3 ^ (dw >> (sh as u32))) & (0xff as u32)) << (4 as u32));
+      w3 = (w2 >> (24 as u32)) ^ buf_read_u32(table, e + (12 as u32));
+      w2 = ((w2 << (8 as u32)) | (w1 >> (24 as u32))) ^ buf_read_u32(table, e + (8 as u32));
+      w1 = ((w1 << (8 as u32)) | (w0 >> (24 as u32))) ^ buf_read_u32(table, e + (4 as u32));
+      w0 = (w0 << (8 as u32)) ^ buf_read_u32(table, e);
+      sh = sh - 8;
+    }
+    wi = wi - 1;
   }
   let m: i64 = 0;
-  while m < 32 { out[m] = if m < 13 { r[m] } else { 0 as u8 }; m = m + 1; }
+  while m < 32 {
+    let w: u32 = if m < 4 { w0 } else { if m < 8 { w1 } else { if m < 12 { w2 } else { w3 } } };
+    out[m] = if m < 13 { ((w >> (((m & 3) * 8) as u32)) & (0xff as u32)) as u8 } else { 0 as u8 };
+    m = m + 1;
+  }
   return 0;
 }
 
@@ -246,7 +271,7 @@ fn dharafs_ecc_fast_ensure() -> i64 {
   let st: u32 = dharafs_ecc_fast_state_get();
   if st == (1 as u32) { return 1; }
   if st == (2 as u32) { return 0; }
-  let table: mut ref i64 = dharafs_alloc_bytes(3328);   // built exactly once
+  let table: mut ref i64 = dharafs_alloc_bytes(4096);   // built exactly once: 256 x 16-byte entries
   let _ = dharafs_ecc_fast_build_table(table);
   let _ = dharafs_ecc_fast_table_set(table);
   let probe: mut ref i64 = dharafs_alloc_bytes(512);
