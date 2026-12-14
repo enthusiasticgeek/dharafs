@@ -204,6 +204,14 @@ fn main() -> i64 {
   // and the off-by-default / on/off toggle ----
   let init_status: i64 = dharafs_init();
   assert init_status == 0;
+  // Finish the boot recovery scan before writing -- the consumer's job (see
+  // src/recovery.vani). Until it completes, next_block sits at the log end and
+  // writes are refused; before the 2026-12-13 GC port a single-block append
+  // had no log-end check and wrote past the log instead (this test relied on it).
+  let recovery_scratch: mut ref i64 = dharafs_alloc_bytes(512);
+  while dharafs_recovery_active_get() == (1 as u32) {
+    let _ = dharafs_recovery_scan_continue(recovery_scratch, dharafs_recovery_scan_budget_us());
+  }
 
   {
     // Before key_init: encrypt_block must fail closed, not silently

@@ -151,3 +151,33 @@ fn snapshot_name_len_set_at(index: u32, value: u32) -> i64 { let _ = mmio_write_
 static SNAPSHOT_NAME_BYTES_STORE: [u8; 256];
 fn snapshot_get_name_byte(combined_index: u32) -> i64 { return mmio_read_u8(SNAPSHOT_NAME_BYTES_STORE + ((combined_index % (256 as u32)) as i64)) as i64; }
 fn snapshot_set_name_byte(combined_index: u32, value: u32) -> i64 { let _ = mmio_write_u8(SNAPSHOT_NAME_BYTES_STORE + ((combined_index % (256 as u32)) as i64), (value & (0xFF as u32)) as u8); return 0; }
+// ---- compaction state (2026-12-13, src/gc.vani) ------------------------
+// resumable pass: resume block, pass target, failure flag; erase phase:
+// erase cursor, final write cursor; "clean" marker (no writes since the
+// last completed pass); per-pass statistics; reclaim buffers.
+static GC_VARS: [u8; 64];
+fn gc_r(o: i64) -> u32 { return mmio_read_u32(GC_VARS + o); }
+fn gc_w(o: i64, v: u32) -> i64 { return mmio_write_u32(GC_VARS + o, v); }
+fn dharafs_compact_get_resume_block() -> u32 { return gc_r(0); }
+fn dharafs_compact_set_resume_block(v: u32) -> i64 { return gc_w(0, v); }
+fn dharafs_compact_get_pass_target() -> u32 { return gc_r(4); }
+fn dharafs_compact_set_pass_target(v: u32) -> i64 { return gc_w(4, v); }
+fn dharafs_compact_get_failed() -> u32 { return gc_r(8); }
+fn dharafs_compact_set_failed(v: u32) -> i64 { return gc_w(8, v); }
+fn dharafs_gc_get_erase_cursor() -> u32 { return gc_r(12); }
+fn dharafs_gc_set_erase_cursor(v: u32) -> i64 { return gc_w(12, v); }
+fn dharafs_gc_get_write_cursor() -> u32 { return gc_r(16); }
+fn dharafs_gc_set_write_cursor(v: u32) -> i64 { return gc_w(16, v); }
+fn dharafs_compact_clean_seq_get() -> u32 { return gc_r(20); }
+fn dharafs_compact_clean_valid_get() -> u32 { return gc_r(24); }
+fn dharafs_compact_clean_mark(seq: u32) -> i64 { let _ = gc_w(20, seq); return gc_w(24, 1 as u32); }
+// per-pass statistics: 0 kept latest, 1 kept for snapshot, 2 relocation
+// failures, 3..5 spare
+fn dharafs_cstat_get(i: u32) -> u32 { return if i < (6 as u32) { gc_r(28 + (i as i64) * 4) } else { 0 as u32 }; }
+fn dharafs_cstat_set(i: u32, v: u32) -> i64 { return if i < (6 as u32) { gc_w(28 + (i as i64) * 4, v) } else { 0 }; }
+static DHARAFS_RECLAIM_BUF_STORE: [u8; 512];
+static DHARAFS_RECLAIM_PATH_STORE: [u8; 32];
+static DHARAFS_RECLAIM_DATA_STORE: [u8; 4096];   // dharafs_file_max_len()
+fn dharafs_reclaim_buf_get() -> mut ref i64 { return addr_ref(DHARAFS_RECLAIM_BUF_STORE); }
+fn dharafs_reclaim_path_buf_get() -> mut ref i64 { return addr_ref(DHARAFS_RECLAIM_PATH_STORE); }
+fn dharafs_reclaim_data_buf_get() -> mut ref i64 { return addr_ref(DHARAFS_RECLAIM_DATA_STORE); }

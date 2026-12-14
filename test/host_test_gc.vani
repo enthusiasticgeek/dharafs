@@ -1,0 +1,72 @@
+// DharaFS garbage collection (src/gc.vani, ported from DhruvaOS 2026-12-13):
+// the cost gate, exact dead-block accounting, and crash-safe tombstone
+// retirement. Run with: vanic run test/host_test_gc.vani
+use "../src/lib.vani";
+use "./host_stubs.vani";
+use "../runtime/dharafs_crypto_off.vani";
+
+fn used() -> i64 { return (dharafs_state_get_next_block() - dharafs_state_get_log_start()) as i64; }
+
+fn main() -> i64 {
+  assert dharafs_init() == 0;
+  let rs: mut ref i64 = dharafs_alloc_bytes(512);
+  while dharafs_recovery_active_get() == (1 as u32) {
+    let _ = dharafs_recovery_scan_continue(rs, dharafs_recovery_scan_budget_us());
+  }
+  let cb: mut ref i64 = dharafs_alloc_bytes(512);
+  let pb: mut ref i64 = dharafs_alloc_bytes(32);
+  let db: mut ref i64 = dharafs_alloc_bytes(4096);
+  let names: [Str; 8] = ["/a", "/b", "/c", "/d", "/e", "/f", "/g", "/h"];
+
+  // 1. live data only: a fresh pass is not worth it
+  let i: i64 = 0;
+  while i < 8 { assert dharafs_append(names[i], "v1") == 0; i = i + 1; }
+  assert dharafs_dead_known();
+  assert dharafs_dead_blocks() == (0 as u32);
+  assert !dharafs_compact_worth_it(dharafs_state_get_next_block(), dharafs_state_get_log_start());
+  let _ = dharafs_compact(cb, pb, db);
+  assert dharafs_compact_get_resume_block() == (0 as u32);       // declined, nothing started
+  print "gate: no pass while nothing is dead (PASS)";
+
+  // 2. overwrites: each one makes exactly one block dead
+  let r: i64 = 0;
+  while r < 6 {
+    i = 0;
+    while i < 8 { assert dharafs_append(names[i], "v2") == 0; i = i + 1; }
+    r = r + 1;
+  }
+  assert dharafs_dead_blocks() == (48 as u32);
+  assert dharafs_compact_worth_it(dharafs_state_get_next_block(), dharafs_state_get_log_start());
+  print "accounting: 48 overwrites -> 48 dead blocks, a pass is worth it (PASS)";
+  let steps: i64 = dharafs_compact_full(cb, pb, db, 100000);
+  assert steps > 1;
+  assert dharafs_dead_blocks() == (0 as u32);
+  assert used() == 8;
+  print "full pass reclaimed every dead block, 8 live remain (PASS)";
+
+  // 3. delete half: tombstones are carried by the next pass, retired by the one after
+  i = 0;
+  while i < 4 { assert dharafs_delete(names[i]) == 0; i = i + 1; }
+  let _ = dharafs_compact_full(cb, pb, db, 100000);               // carries + stamps the 4 tombstones
+  let after1: i64 = used();
+  let _ = dharafs_compact_full(cb, pb, db, 100000);               // retires them
+  let after2: i64 = used();
+  assert after2 == 4;
+  assert after2 < after1;
+  let out: mut ref i64 = dharafs_alloc_bytes(4096);
+  i = 0;
+  while i < 4 { assert dharafs_read(names[i], out) < 0; i = i + 1; }
+  while i < 8 { assert dharafs_read(names[i], out) == 2; i = i + 1; }
+  assert dharafs_last_done_pass() >= (3 as u32);
+  print "tombstones retired after a completed pass; deleted stay deleted, kept read back (PASS)";
+
+  // 4. the completed-pass id survives in the checkpoint
+  assert mmio_write_u32(DFS_PASS + 4, 0 as u32) == 0;              // forget the RAM copy
+  let before: u32 = dharafs_last_done_pass();
+  assert mmio_write_u32(DFS_PASS, 0 as u32) == 0;
+  let _ = dharafs_pass_ids_load();
+  assert dharafs_last_done_pass() == before;
+  print "completed-pass id reloads from the checkpoint (PASS)";
+  print "DharaFS GC test suite: PASS";
+  return 0;
+}

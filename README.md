@@ -159,6 +159,22 @@ ECC parity entries are two-slot ("DEC2", 2026-12-04): the new parity and the one
 replaces, persisted before the data write, so a power cut between the two writes can never
 make intact data read as uncorrectable. Older one-slot ("DECC") entries are still read.
 
+## Garbage collection (0.2.0)
+
+Ported from DhruvaOS on 2026-12-13 (`src/gc.vani`, design in
+[docs/GC.md](docs/GC.md)): compaction runs as resumable bounded steps (one
+log block per `dharafs_compact()` call, then an erase phase), starts a pass
+only when exact dead-block accounting says it pays (>= 32 dead and >= 1/8 of
+what is used, or free space low), keeps 16 blocks for deletions, bounds the
+writer's own reclaim work, rotates logs through a fixed ring of names, and
+retires tombstones crash-safely once a completed pass has carried them (the
+last completed pass id lives in a checkpoint extension). `dharafs_compact_full`
+runs one whole pass on request.
+
+**Breaking change from 0.1.x:** `dharafs_compact()` is one bounded step, not
+a whole pass; and writes are refused until the boot recovery scan completes
+(0.1.x let a single-block append write past the log end meanwhile).
+
 ## What this package does NOT include, on purpose
 
 - **Any bespoke crypto beyond ChaCha20-Poly1305/SHA-256/HMAC/PBKDF2** — no AES, no TLS. Those
@@ -329,6 +345,7 @@ vanic run test/host_test_hardening.vani --backend=c   # ECC, N-way pools, bad bl
 vanic run test/host_test_tier2.vani --backend=c       # media encryption + verified I/O
 vanic run test/host_test_fsqueue.vani --backend=c     # the FS request queue
 vanic run test/host_test_tier3.vani --backend=c       # all three additions together
+vanic run test/host_test_gc.vani --backend=c          # compaction gate, accounting, tombstone retirement
 ```
 
 `test/host_test.vani` runs a real standalone round trip (init, append, read, overwrite,

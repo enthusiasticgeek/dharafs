@@ -1,6 +1,6 @@
 [package]
 name        = "dharafs"
-version     = "0.1.0"
+version     = "0.2.0"
 entry       = "src/lib.vani"
 authors     = "enthusiasticgeek"
 license     = "Apache-2.0"

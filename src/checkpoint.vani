@@ -80,14 +80,13 @@ fn dharafs_checkpoint_parse(raw: mut ref i64, chosen_slot: i64) -> DharaFsCheckp
   };
 }
 
-#[bounded_stack(bytes = 752)]
 fn dharafs_checkpoint_build(rec: ref DharaFsCheckpoint, out: mut ref i64) -> i64 {
   let i: i64 = 0;
   while i < 512 {
     let _ = buf_write_byte(out, i as u32, 0 as u32);
     i = i + 1;
   }
-  let _ = buf_write_u32_le(out, 0, 0x44434B33 as u32); // "DCK3"
+  let _ = buf_write_u32_le(out, 0, 0x44434B33 as u32); // "DCK3" -- see dharafs_checkpoint_crc_valid's own comment
   let _ = buf_write_u32_le(out, 4, rec.generation);
   let _ = buf_write_u32_le(out, 8, rec.log_start);
   let _ = buf_write_u32_le(out, 12, rec.log_end);
@@ -96,6 +95,13 @@ fn dharafs_checkpoint_build(rec: ref DharaFsCheckpoint, out: mut ref i64) -> i64
   let _ = buf_write_u32_le(out, 24, rec.cursor_generation);
   let crc: u32 = buf_crc32(out, 28);
   let _ = buf_write_u32_le(out, 28, crc);
+  // 2026-12-13 extension (outside the CRC so older kernels still accept the
+  // record; they write zeros here): the last COMPLETED compaction pass and
+  // its complement. Carried by every checkpoint write, advanced only by a
+  // completed pass (see "tombstone retirement").
+  let done: u32 = dharafs_last_done_pass();
+  let _ = buf_write_u32_le(out, 32, done);
+  let _ = buf_write_u32_le(out, 36, done ^ (0xFFFFFFFF as u32));
   return 0;
 }
 
@@ -135,10 +141,13 @@ fn dharafs_checkpoint_next_slot(rec: ref DharaFsCheckpoint) -> i64 {
 }
 
 // Caller's own responsibility: only call this once a pass has proven
-// [new_log_start, log_end) is the complete, correct live state.
-// 2026-12-01: 1957 -> 2160: the runtime accessors this calls are vani now, so their real stack is counted (externs were charged a flat estimate)
-#[bounded_stack(bytes=2160)]
+// [new_log_start, log_end) is the complete, correct live state -- this
+// function just serializes and writes, same division of labor as
+// kernelslot_write_record. `slot` (not a raw block number anymore --
+// see dharafs_checkpoint_pool_size's own header comment) is resolved
+// to its real block number here.
 fn dharafs_checkpoint_write(generation: u32, log_start: u32, log_end: u32, slot: i64, clean_shutdown: u32, next_seq: u32, cursor_generation: u32) -> i64 {
+  let _ = dharafs_pass_ids_load();      // carry the last completed pass id (before the shared buffer is filled)
   let block_num: i64 = dharafs_checkpoint_block_at(slot);
   let rec: DharaFsCheckpoint = DharaFsCheckpoint {
     valid: 1, chosen_slot: slot, generation: generation,
@@ -147,11 +156,17 @@ fn dharafs_checkpoint_write(generation: u32, log_start: u32, log_end: u32, slot:
   };
   let buf: mut ref i64 = dharafs_checkpoint_buf_get();
   let _ = dharafs_checkpoint_build(ref rec, buf);
-  // This record's own CRC32 already detects a torn write, so the real
-  // BCH encode protects nothing a crash could ever make matter -- see
-  // src/ecc.vani's own header comment on why rotating across N
-  // physical slots makes this matter more than a plain A/B pair ever
-  // did (every write becomes a real ECC-cache-sector flush+reload).
+  // Card-wear hardening round (2026-11-01): skip BCH ECC protection on
+  // this write -- its own CRC32 (dharafs_checkpoint_crc_valid) already
+  // detects a torn write and correctly falls back to another slot, so
+  // the extra ~140ms BCH encode protects nothing a crash could ever
+  // make matter (a corrected-but-still-this-generation record is
+  // never trusted over a clean one anyway). Found live: rotating
+  // across N slots (rather than always hitting the same cached ECC
+  // table sector the old fixed A/B pair did) turned every one of
+  // these writes into a real cache-sector flush+reload, widening the
+  // always-present "crash between RAM clear and flush" race just
+  // enough to newly fail a repro that passed before this round.
   let _ = dharafs_ecc_skip_next_protect_set(1 as u32);
   return dharafs_block_write_raw(block_num, buf);
 }

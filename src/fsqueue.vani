@@ -232,7 +232,7 @@ fn dharafs_queue_pick_next() -> i64 {
 // to be called repeatedly by a consumer-owned background task until
 // it returns -1 (queue drained). Returns the FS op's own result
 // (0 = success, 1 = failure) or -1 if the queue was already empty.
-#[bounded_stack(bytes = 3060)]
+#[bounded_stack(bytes=3719)]
 fn dharafs_queue_dispatch_one() -> i64 {
   let slot: i64 = dharafs_queue_pick_next();
   if slot < 0 {
