@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/dharafs-logo.png" alt="DharaFS" width="240">
+</p>
+
 # dharafs
 
 Kernel-agnostic, log-structured, append-only filesystem for the [vāṇी compiler](https://github.com/enthusiasticgeek/vani-compiler).
@@ -408,6 +412,14 @@ tracer attempts — a documented, open gap, not silently claimed as covered. Pas
 `--log-level=DEBUG` to see the full resolution chain (call sites visited, locals traced,
 recursion-guard hits, unresolved leaves) for every call site — useful for checking why a
 particular one did or didn't resolve. Current state: 0 DEFINITE, 0 REVIEW.
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [docs/USER_MANUAL.md](docs/USER_MANUAL.md) | On-disk format, permissions, crash consistency, full API |
+| [docs/GC.md](docs/GC.md) | Garbage collection |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
 
 ## License
 
