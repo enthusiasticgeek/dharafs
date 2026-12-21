@@ -1104,7 +1104,8 @@ fn gc_assist_ptr_set(i: i64, a: i64) -> i64 {
 // One whole pass, run to completion (requested: the gate is bypassed).
 // For consumers that compact on demand rather than in bounded background
 // steps; returns the number of dharafs_compact() steps taken (<= max_steps).
-#[bounded_stack(bytes=3396)]
+// 2026-12-21: +16 -- the capped read path passes one more i64 (out_cap)
+#[bounded_stack(bytes=3412)]
 fn dharafs_compact_full(buf: mut ref i64, path_buf: mut ref i64, data_buf: mut ref i64, max_steps: i64) -> i64 {
   let _ = dharafs_compact_force_next();
   let n: i64 = 0;

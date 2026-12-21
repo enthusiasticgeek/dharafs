@@ -56,6 +56,19 @@ fn main() -> i64 {
   let read_deleted_len: i64 = dharafs_read("renamed.txt", read_buf);
   assert read_deleted_len < 0;
 
+  // 2026-12-21: a record longer than the reader's buffer is refused, not
+  // copied over what follows it. A 64-byte "log header" (the real one is 8
+  // bytes, read into an 8-byte static) must not overrun; logging continues.
+  assert dharafs_append("/logs/ovf.hdr", "0123456789012345678901234567890123456789012345678901234567890123") == 0;
+  let hp: mut ref i64 = dharafs_alloc_bytes(32);
+  let hp_s: Str = "/logs/ovf.hdr";
+  let hi: i64 = 0;
+  while hi < str_len_bytes(hp_s) { let _ = buf_write_byte(hp, hi as u32, str_byte_at(hp_s, hi) as u32); hi = hi + 1; }
+  assert dharafs_read_raw_cap(hp, str_len_bytes(hp_s), read_buf, 8) == (0 - 1);
+  assert dharafs_read_raw_cap(hp, str_len_bytes(hp_s), read_buf, 64) == 64;
+  assert dharafs_log_append("ovf", "line;") == 0;
+  assert dharafs_read("/logs/ovf-0001.log", read_buf) == 5;
+
   let _ = dharafs_log_puts("DharaFS standalone round trip: PASS\n");
   return 0;
 }
