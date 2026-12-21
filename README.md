@@ -11,6 +11,33 @@ has run under extensive regression testing (real-hardware-shaped SD card round t
 70/70 simulated-power-loss torn-write sweep, ASAN/UBSAN-clean host-process runs) across many
 rounds of development.
 
+## Limits -- read this before choosing DharaFS
+
+DharaFS is built for the data an embedded device must never lose:
+configuration, keys, logs, crash records, small firmware blobs and data files.
+Every write is a checksummed, append-only record, so a power cut never leaves a
+half-written file. It is **not** a general-purpose filesystem for large media.
+
+| Limit | This package | DhruvaOS's in-kernel copy |
+|---|---|---|
+| One file | **4 KB** (`dharafs_file_max_len`) | **20 KB**; large data goes in streams (4 KB segments behind a manifest), format limit 16 MB |
+| Path length | 32 bytes | 32 bytes (streams: 26) |
+| Whole filesystem (log region) | at most 2,048 blocks of 512 bytes, ~900 KB of file data (448 data bytes per block) | 7,599 blocks, ~3.3 MB of file data |
+| Card size used | only the blocks your layout gives it; the rest of the card is yours | a fixed region; the rest of the card holds kernel slots and other regions |
+
+Old versions occupy space until garbage collection reclaims them, and
+replacing a large file needs room for both versions until the new one is
+committed, so plan on using about half of the log for live data.
+
+**Files of tens of MB to hundreds of GB (media, datasets, recordings) do not
+fit.** The log region is scanned at boot when the checkpoint and index cannot
+be used, so it is kept small on purpose: boot time and real-time behaviour
+depend on it. For bulk data, keep DharaFS for the small critical data and put
+the large files in a separate store on the rest of the card (a raw extent
+area or a FAT32/exFAT partition), indexed from DharaFS if needed. A larger
+log region and a bulk-data store are on the roadmap
+([DhruvaOS docs/TODO.md](https://github.com/enthusiasticgeek/dhruvaos/blob/master/docs/TODO.md)).
+
 ## Add to your project
 
 ```toml
