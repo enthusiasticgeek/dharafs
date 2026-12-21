@@ -151,7 +151,10 @@ fn dharafs_dirindex_snapshot_persist(generation: u32) -> i64 {
   let _ = buf_write_u32(header, 4 as u32, generation);
   let _ = buf_write_byte(header, 8 as u32, complete);
   let _ = buf_write_u32(header, 12 as u32, written as u32);
-  let _ = buf_write_u32(header, 504 as u32, buf_checksum(header, 8 as u32, 504 as u32));
+  // 2026-12-21: bytes [8, 504). The old (8, 504) meant start 8, LENGTH 504
+  // = [8, 512), which includes this checksum field (0 when summed here, the
+  // checksum when summed at load): no snapshot ever verified, no boot was Tier 1.
+  let _ = buf_write_u32(header, 504 as u32, buf_checksum(header, 8 as u32, 496 as u32));
   if dharafs_block_write_raw(dharafs_dirindex_snapshot_header_block(), header) != 0 { return 0 - 1; }
   return 0;
 }
@@ -173,7 +176,7 @@ fn dharafs_dirindex_snapshot_load(expect_generation: u32) -> i64 {
   if dharafs_block_read(dharafs_dirindex_snapshot_header_block(), header) != 0 { return 0; }
   if buf_read_u32(header, 0 as u32) != (0x44584932 as u32) { return 0; }   // not "DXI2" (incl. the old format)
   if buf_read_u32(header, 4 as u32) != expect_generation { return 0; }
-  if buf_checksum(header, 8 as u32, 504 as u32) != buf_read_u32(header, 504 as u32) { return 0; }
+  if buf_checksum(header, 8 as u32, 496 as u32) != buf_read_u32(header, 504 as u32) { return 0; }   // [8, 504)
   let count: i64 = buf_read_u32(header, 12 as u32) as i64;
   if (count < 0) || (count > 12 * dharafs_dirindex_snapshot_data_blocks()) { return 0; }
   let scratch: mut ref i64 = dharafs_snap_buf(0 as u32);

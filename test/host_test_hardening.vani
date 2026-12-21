@@ -140,6 +140,7 @@ fn test_three_tier_boot_path() -> i64 {
 
   // Simulated clean shutdown (the one-call API), then simulated reboot #2: Tier 1.
   let before_ckpt: DharaFsCheckpoint = dharafs_checkpoint_lookup();
+  let complete_before: u32 = dharafs_dirindex_complete_get();
   assert dharafs_shutdown() == 0;
   let after_ckpt: DharaFsCheckpoint = dharafs_checkpoint_lookup();
   assert after_ckpt.valid == 1;
@@ -148,6 +149,12 @@ fn test_three_tier_boot_path() -> i64 {
 
   assert dharafs_init() == 0;
   assert dharafs_recovery_active_get() == (0 as u32);
+  // Tier 1 proper (a Tier 2 boot also ends with recovery inactive, so that
+  // alone proved nothing -- the snapshot header checksum never verified
+  // until 2026-12-21): the snapshot loads, and the index is as complete as
+  // it was at shutdown
+  assert dharafs_dirindex_complete_get() == complete_before;
+  assert dharafs_dirindex_snapshot_load(after_ckpt.generation) == 1;
   assert dharafs_read("a.txt", read_buf) == 3; // "one", found via the loaded snapshot
   return 0;
 }
