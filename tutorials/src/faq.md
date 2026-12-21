@@ -12,8 +12,10 @@ Not for those files. DharaFS keeps small critical data crash-safe and
 bounds its boot-time recovery by keeping the log small. Store bulk data in
 a separate area of the card (raw extents or a FAT32/exFAT partition), and
 keep in DharaFS what must survive a crash — configuration, keys, logs, and
-if you like an index of the bulk files. A bulk-data store and a larger log
-are on the roadmap.
+if you like an index of the bulk files. DhruvaOS's bulk store is a worked
+example of this pattern: data in a partition of its own, catalog in
+DharaFS, one atomic DharaFS write per committed file
+([docs/BULK_STORE.md](https://github.com/enthusiasticgeek/dhruvaos/blob/main/docs/BULK_STORE.md)).
 
 ### What happens if the power fails during a write?
 

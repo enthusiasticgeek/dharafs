@@ -34,9 +34,12 @@ fit.** The log region is scanned at boot when the checkpoint and index cannot
 be used, so it is kept small on purpose: boot time and real-time behaviour
 depend on it. For bulk data, keep DharaFS for the small critical data and put
 the large files in a separate store on the rest of the card (a raw extent
-area or a FAT32/exFAT partition), indexed from DharaFS if needed. A larger
-log region and a bulk-data store are on the roadmap
-([DhruvaOS docs/TODO.md](https://github.com/enthusiasticgeek/dhruvaos/blob/master/docs/TODO.md)).
+area or a FAT32/exFAT partition), indexed from DharaFS if needed. DhruvaOS
+does exactly this: its bulk store
+([docs/BULK_STORE.md](https://github.com/enthusiasticgeek/dhruvaos/blob/main/docs/BULK_STORE.md)).
+It keeps files of any size up to 2 TiB in their own partition, written in
+write-once units with a CRC per block. Its catalog is a handful of DharaFS
+files, so committing a large file is one atomic DharaFS write.
 
 ## Add to your project
 
