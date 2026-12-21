@@ -120,7 +120,8 @@ to make optional with a real cut risk.
   hiccup, not permanent media damage); only a second, independently-persisted failure
   confirms it bad. A successful access forgives a pending suspicion.
 - **Three-tier boot recovery** (`src/checkpoint.vani`, `src/recovery.vani`) — Tier 1 (a
-  clean-shutdown checkpoint + dirindex snapshot skip the scan entirely), Tier 2 (an unclean
+  clean-shutdown checkpoint + dirindex snapshot skip the scan entirely; write one with
+  `dharafs_shutdown()` before power-off or reboot), Tier 2 (an unclean
   exit's own write-cursor hint + a short bounded forward-scan), Tier 3 (neither fast path
   applies: `dharafs_init()` arms a background scan state machine and returns almost
   instantly — see "Driving the background recovery scan" below — rather than blocking on a

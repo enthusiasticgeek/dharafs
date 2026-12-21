@@ -31,12 +31,23 @@ as the examples do.
 
 ## Make clean shutdowns the normal case
 
-Write a clean-shutdown checkpoint before power-off; then every normal boot
-takes the fast path, and the full scan only happens after a real power cut.
-Today that means calling `dharafs_checkpoint_write(...)` (`src/checkpoint.vani`)
-with the current log state, as DhruvaOS's `shutdown` command does — a
-one-call `dharafs_shutdown()` for consumers is planned. Until you add it,
+Call `dharafs_shutdown()` before power-off or a reboot; then every normal
+boot takes the fast path, and the full scan only happens after a real power
+cut:
+
+```vani
+let r: i64 = dharafs_shutdown();
+// 0  clean: the next dharafs_init() skips the scan (tier 1)
+// 1  checkpoint written, but the index snapshot failed: the next boot scans
+// <0 the checkpoint write failed (I/O error)
+```
+
+It flushes the cached metadata (bad-block bitmap, suspect table, ECC and
+wear caches), saves the index snapshot, and writes a fresh checkpoint marked
+clean only if the snapshot was saved. Nothing else may write while it runs
+(hold your file-system lock), and nothing should write after it. Without it,
 every boot after a stop takes tier 2 or 3: still correct, just slower.
+`test/host_test_hardening.vani` calls it and then boots again from tier 1.
 
 That completes the intermediate part. Next:
 [porting](../advanced/01_porting.md).

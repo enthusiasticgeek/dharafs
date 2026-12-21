@@ -138,11 +138,13 @@ fn test_three_tier_boot_path() -> i64 {
   let read_buf: mut ref i64 = dharafs_alloc_bytes(4096);
   assert dharafs_read("d.txt", read_buf) == 4; // "four"
 
-  // Simulated clean shutdown, then simulated reboot #2: Tier 1.
-  let final_ckpt: DharaFsCheckpoint = dharafs_checkpoint_lookup();
-  assert dharafs_dirindex_snapshot_persist(final_ckpt.generation + (1 as u32)) == 0;
-  let shutdown_slot: i64 = if final_ckpt.valid == 1 { dharafs_checkpoint_next_slot(ref final_ckpt) } else { 0 };
-  assert dharafs_checkpoint_write(final_ckpt.generation + (1 as u32), dharafs_state_get_log_start(), dharafs_state_get_next_block(), shutdown_slot, 1 as u32, dharafs_state_get_next_seq(), dharafs_write_cursor_last_generation_get()) == 0;
+  // Simulated clean shutdown (the one-call API), then simulated reboot #2: Tier 1.
+  let before_ckpt: DharaFsCheckpoint = dharafs_checkpoint_lookup();
+  assert dharafs_shutdown() == 0;
+  let after_ckpt: DharaFsCheckpoint = dharafs_checkpoint_lookup();
+  assert after_ckpt.valid == 1;
+  assert after_ckpt.clean_shutdown == (1 as u32);
+  assert after_ckpt.generation == before_ckpt.generation + (1 as u32);
 
   assert dharafs_init() == 0;
   assert dharafs_recovery_active_get() == (0 as u32);
