@@ -703,6 +703,11 @@ fn dharafs_dirindex_confirmed_absent_sentinel() -> i64 { return 4294967294; }
 // forcing onto the NEXT lookup of some unrelated, genuinely hot path.
 
 fn dharafs_dirindex_upsert_acct(buf: mut ref i64, path_offset: i64, path_len: i64, block: i64, span: u32, kind: i64) -> i64 {
+  // 2026-12-21: only real paths. The recovery scan inserted every block of a
+  // transaction group, continuation blocks included (path length 0): a slot
+  // no lookup can match, which made the saved snapshot unloadable (DhruvaOS
+  // board: no Tier 1 boot). Over 32 bytes would overrun the next slot.
+  if (path_len <= 0) || (path_len > dirindex_max_path_bytes()) { return 0; }
   let h: u32 = dharafs_dirindex_hash(buf, path_offset, path_len);
   let existing: i64 = dharafs_dirindex_find_slot(buf, path_offset, path_len, h);
   if existing >= 0 {

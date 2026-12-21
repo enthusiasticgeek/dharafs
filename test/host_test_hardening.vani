@@ -161,6 +161,30 @@ fn test_three_tier_boot_path() -> i64 {
 
 // Write-path gating: while recovery is active, writes must be refused
 // (never silently skipped), not merely slow.
+// 2026-12-21: the index never takes an empty or over-long path (a
+// transaction group's continuation blocks have path length 0)
+fn test_dirindex_refuses_bad_path_lengths() -> i64 {
+  let _ = dharafs_dirindex_reset();
+  let p: mut ref i64 = dharafs_alloc_bytes(64);
+  let i: i64 = 0;
+  while i < 64 { let _ = buf_write_byte(p, i as u32, 97 as u32); i = i + 1; }
+  let _ = dharafs_dirindex_upsert_raw(p, 0, 123);
+  let _ = dharafs_dirindex_upsert_raw(p, 33, 124);
+  let _ = dharafs_dirindex_upsert_raw(p, 5, 125);
+  let valid: i64 = 0;
+  let s: i64 = 0;
+  while s < dirindex_max_slots() {
+    if dirindex_get_valid_at(s as u32) == 1 {
+      valid = valid + 1;
+      assert dirindex_get_pathlen_at(s as u32) == (5 as u32);
+    }
+    s = s + 1;
+  }
+  assert valid == 1;
+  let _ = dharafs_dirindex_reset();
+  return 0;
+}
+
 fn test_write_gating_during_recovery() -> i64 {
   let _ = host_virtual_disk_reset();
   assert dharafs_init() == 0;
@@ -488,6 +512,7 @@ fn main() -> i64 {
   let _ = test_checkpoint_and_write_cursor();
   let _ = test_badblock_suspect_classification();
   let _ = test_three_tier_boot_path();
+  let _ = test_dirindex_refuses_bad_path_lengths();
   let _ = test_write_gating_during_recovery();
   let _ = test_scan_read_failure_does_not_hide_records();
   let _ = test_many_paths_no_log_scans();
