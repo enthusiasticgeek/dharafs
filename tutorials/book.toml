@@ -1,0 +1,14 @@
+# mdBook configuration for the DharaFS tutorials.
+# Build with `mdbook build` from this directory; preview with `mdbook serve --open`.
+
+[book]
+title = "DharaFS — Tutorials"
+authors = ["DharaFS contributors"]
+description = "Beginner → intermediate → advanced tutorials for DharaFS, a crash-safe log-structured filesystem for embedded devices, written in vāṇī."
+language = "en"
+src = "src"
+
+[output.html]
+git-repository-url = "https://github.com/enthusiasticgeek/dharafs"
+edit-url-template = "https://github.com/enthusiasticgeek/dharafs/edit/master/tutorials/{path}"
+additional-js = ["theme/translate-link.js"]

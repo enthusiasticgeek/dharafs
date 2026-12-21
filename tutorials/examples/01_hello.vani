@@ -1,0 +1,44 @@
+// Tutorial 1: mount, write, read, overwrite, list, delete.
+// Run from the repository root:
+//   vanic run tutorials/examples/01_hello.vani --backend=c
+use "../../src/lib.vani";
+use "../../test/host_stubs.vani";               // an in-memory 512-byte-block disk
+use "../../runtime/dharafs_crypto_off.vani";    // media encryption off
+
+fn print_file(path: Str, buf: mut ref i64) -> i64 {
+  let n: i64 = dharafs_read(path, buf);
+  if n < 0 { return dharafs_log_puts("  (not found)\n"); }
+  let _ = dharafs_log_puts("  ");
+  let i: i64 = 0;
+  while i < n { let _ = dharafs_log_putc(buf_read_byte(buf, i as u32) as i64); i = i + 1; }
+  return dharafs_log_puts("\n");
+}
+
+fn main() -> i64 {
+  // Mount. A fresh disk has nothing to recover; a used one is scanned in
+  // the background -- this single-threaded program just finishes the scan.
+  assert dharafs_init() == 0;
+  let scratch: mut ref i64 = dharafs_alloc_bytes(512);
+  while dharafs_recovery_active_get() == (1 as u32) {
+    let _ = dharafs_recovery_scan_continue(scratch, dharafs_recovery_scan_budget_us());
+  }
+
+  let buf: mut ref i64 = dharafs_alloc_bytes(4096);   // dharafs_file_max_len()
+  assert dharafs_append("/config/name", "sensor-7") == 0;
+  assert dharafs_append("/config/rate", "10") == 0;
+  let _ = dharafs_log_puts("/config/name:\n");
+  let _ = print_file("/config/name", buf);
+
+  // Overwrite: a new record; the old one becomes garbage for compaction.
+  assert dharafs_append("/config/rate", "20") == 0;
+  let _ = dharafs_log_puts("/config/rate after the update:\n");
+  let _ = print_file("/config/rate", buf);
+
+  let _ = dharafs_log_puts("files under /config:\n");
+  let _ = dharafs_list("/config");
+
+  assert dharafs_delete("/config/rate") == 0;
+  let _ = dharafs_log_puts("/config/rate after delete:\n");
+  let _ = print_file("/config/rate", buf);
+  return 0;
+}

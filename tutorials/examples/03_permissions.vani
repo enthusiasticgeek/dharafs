@@ -1,0 +1,48 @@
+// Tutorial 3: owners, modes, permission-checked reads, immutable files.
+//   vanic run tutorials/examples/03_permissions.vani --backend=c
+use "../../src/lib.vani";
+use "../../test/host_stubs.vani";
+use "../../runtime/dharafs_crypto_off.vani";
+
+// copy a Str into a byte buffer (the *_raw/*_checked calls take buffers)
+fn to_buf(s: Str, buf: mut ref i64) -> i64 {
+  let n: i64 = str_len_bytes(s);
+  let i: i64 = 0;
+  while i < n { let _ = buf_write_byte(buf, i as u32, str_byte_at(s, i) as u32); i = i + 1; }
+  return n;
+}
+
+fn main() -> i64 {
+  assert dharafs_init() == 0;
+  let scratch: mut ref i64 = dharafs_alloc_bytes(512);
+  while dharafs_recovery_active_get() == (1 as u32) {
+    let _ = dharafs_recovery_scan_continue(scratch, dharafs_recovery_scan_budget_us());
+  }
+  let buf: mut ref i64 = dharafs_alloc_bytes(4096);
+  let path: mut ref i64 = dharafs_alloc_bytes(32);
+  let pl: i64 = to_buf("/home/alice/key", path);
+
+  // alice (uid 1000, gid 100) owns the file; mode 0600 = 384: only she reads it
+  assert dharafs_append("/home/alice/key", "s3cret") == 0;
+  assert dharafs_chown("/home/alice/key", 1000 as u32, 100 as u32) == 0;
+  assert dharafs_chmod("/home/alice/key", 384 as u32) == 0;
+
+  let r_alice: i64 = dharafs_read_raw_checked(path, pl, buf, 1000 as u32, 100 as u32);
+  let r_bob: i64 = dharafs_read_raw_checked(path, pl, buf, 2000 as u32, 100 as u32);
+  let _ = dharafs_log_puts("alice reads: ");
+  let _ = dharafs_log_put_hex32(r_alice as u32);
+  let _ = dharafs_log_puts(" bytes; bob reads: ");
+  let _ = dharafs_log_put_hex32(r_bob as u32);
+  let _ = dharafs_log_puts(" (0xFFFFFFFE = -2, permission denied)\n");
+  assert r_alice == 6;
+  assert r_bob == (0 - 2);
+
+  // immutable: nobody may change or delete it, the owner included
+  assert dharafs_set_attr_raw(path, pl, dharafs_attr_immutable(), 1000 as u32, 100 as u32) == 0;
+  let d: i64 = dharafs_delete_raw_checked(path, pl, 1000 as u32, 100 as u32);
+  let _ = dharafs_log_puts("alice deletes the immutable file: ");
+  let _ = dharafs_log_put_hex32(d as u32);
+  let _ = dharafs_log_puts(" (refused)\n");
+  assert d != 0;
+  return 0;
+}

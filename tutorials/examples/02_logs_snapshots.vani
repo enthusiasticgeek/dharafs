@@ -1,0 +1,41 @@
+// Tutorial 2: a rolling sensor log, and a snapshot to roll back to.
+//   vanic run tutorials/examples/02_logs_snapshots.vani --backend=c
+use "../../src/lib.vani";
+use "../../test/host_stubs.vani";
+use "../../runtime/dharafs_crypto_off.vani";
+
+fn show(n: i64, buf: mut ref i64) -> i64 {
+  if n < 0 { return dharafs_log_puts("  (not found)\n"); }
+  let _ = dharafs_log_puts("  ");
+  let i: i64 = 0;
+  while i < n { let _ = dharafs_log_putc(buf_read_byte(buf, i as u32) as i64); i = i + 1; }
+  return dharafs_log_puts("\n");
+}
+
+fn main() -> i64 {
+  assert dharafs_init() == 0;
+  let scratch: mut ref i64 = dharafs_alloc_bytes(512);
+  while dharafs_recovery_active_get() == (1 as u32) {
+    let _ = dharafs_recovery_scan_continue(scratch, dharafs_recovery_scan_budget_us());
+  }
+  let buf: mut ref i64 = dharafs_alloc_bytes(4096);
+
+  // Rolling log: /logs/temp-0001.log, rolls to -0002 near 3.5 KB, keeps 5.
+  // Records are concatenated as-is: add your own separator.
+  assert dharafs_log_append("temp", "21.5;") == 0;
+  assert dharafs_log_append("temp", "21.7;") == 0;
+  assert dharafs_log_append("temp", "22.0;") == 0;
+  let _ = dharafs_log_puts("/logs/temp-0001.log:\n");
+  let _ = show(dharafs_read("/logs/temp-0001.log", buf), buf);
+
+  // Snapshot: remember the whole filesystem as it is now.
+  assert dharafs_append("/config/mode", "safe") == 0;
+  assert dharafs_snapshot_create("before-update") == 0;
+  assert dharafs_append("/config/mode", "experimental") == 0;
+
+  let _ = dharafs_log_puts("/config/mode now:\n");
+  let _ = show(dharafs_read("/config/mode", buf), buf);
+  let _ = dharafs_log_puts("/config/mode in snapshot before-update:\n");
+  let _ = show(dharafs_snapshot_read("/config/mode", "before-update", buf), buf);
+  return 0;
+}
