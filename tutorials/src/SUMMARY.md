@@ -1,6 +1,7 @@
 # Summary
 
 [Introduction](introduction.md)
+[What DharaFS is for](applications.md)
 
 # Beginner
 

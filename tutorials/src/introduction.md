@@ -1,5 +1,7 @@
 # Introduction
 
+<p align="center"><img src="images/logo.png" alt="DharaFS logo" width="240"></p>
+
 DharaFS is a small filesystem for embedded devices, written in
 [vāṇī](https://github.com/enthusiasticgeek/vani-compiler). It keeps the data
 a device must never lose — configuration, keys, logs, crash records, small
@@ -16,6 +18,9 @@ another RTOS, bare metal, or a host program.
 and the whole log region is about a megabyte (see the
 [FAQ](faq.md)) — small on purpose, so that boot recovery and real-time
 behaviour stay bounded.
+
+[What DharaFS is for](applications.md) lists the jobs it fits, and the ones
+it does not.
 
 ## How the tutorials are organised
 
