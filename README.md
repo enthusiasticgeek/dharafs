@@ -4,6 +4,8 @@
 
 # dharafs
 
+**Tutorials:** [https://enthusiasticgeek.github.io/dharafs/](https://enthusiasticgeek.github.io/dharafs/) — step-by-step guides from beginner to advanced, with an FAQ.
+
 Kernel-agnostic, log-structured, append-only filesystem for the [vāṇी compiler](https://github.com/enthusiasticgeek/vani-compiler).
 
 Extracted from [Dhruva OS](https://github.com/enthusiasticgeek/dhruvaos), where this same logic
@@ -448,7 +450,7 @@ particular one did or didn't resolve. Current state: 0 DEFINITE, 0 REVIEW.
 
 | Document | Contents |
 |---|---|
-| [tutorials/](tutorials/README.md) | Step-by-step tutorials, beginner to advanced, with runnable examples and an FAQ (`mdbook serve` in `tutorials/`) |
+| [tutorials/](tutorials/README.md) | Step-by-step tutorials, beginner to advanced, with runnable examples and an FAQ — [read online](https://enthusiasticgeek.github.io/dharafs/) or `mdbook serve` in `tutorials/` |
 | [docs/USER_MANUAL.md](docs/USER_MANUAL.md) | On-disk format, permissions, crash consistency, full API |
 | [docs/GC.md](docs/GC.md) | Garbage collection |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute |
