@@ -84,6 +84,16 @@ fn dharafs_any_live_snapshot() -> bool {
 }
 
 fn dharafs_append_raw_body(path_buf: mut ref i64, path_len: i64, data_buf: mut ref i64, data_len: i64, owner_uid: u32, owner_gid: u32, mode: u32) -> i64 {
+  // 2026-12-22: no write while the background recovery scan runs -- the
+  // log's end (next_block) is not known yet, so the record would land on
+  // a block the scan has not reached (lost, or over live data). The
+  // checked writers always refused; the raw path did not (found in
+  // DhruvaOS: a certificate written right after boot was reported saved
+  // and was gone).
+  if dharafs_recovery_active_get() == (1 as u32) {
+    let _ = dfs_acct_add(DA_REFUSED, 1 as u32);
+    return 1;
+  }
   if path_len <= 0 {
     return 1; // reserved as the continuation-block sentinel, see
               // dharafs_init's own header comment -- a genuine empty path
