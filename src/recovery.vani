@@ -119,14 +119,18 @@ fn dharafs_dirindex_snapshot_persist(generation: u32) -> i64 {
       if written < cap {
         let off: i64 = 4 + in_blk * 41;
         let path_len: i64 = dirindex_get_pathlen_at(slot as u32);
-        let _ = buf_write_u32(scratch, off as u32, dirindex_get_hash_at(slot as u32) as u32);
+        // 2026-12-22: byte-wise: entries are 41 bytes, so these fields are mostly
+        // unaligned; a raw word store on the Pi 1B landed on the aligned word below
+        // and overwrote the previous entry's block number with hash bytes (DhruvaOS:
+        // "STALE directory-index entry ... block E9000007" at boot)
+        let _ = buf_write_u32_le(scratch, off, dirindex_get_hash_at(slot as u32) as u32);
         let _ = buf_write_byte(scratch, (off + 4) as u32, path_len as u32);
         let k: i64 = 0;
         while k < path_len {
           let _ = buf_write_byte(scratch, (off + 5 + k) as u32, dirindex_get_path_byte((slot * dirindex_max_path_bytes() + k) as u32) as u32);
           k = k + 1;
         }
-        let _ = buf_write_u32(scratch, (off + 37) as u32, dirindex_get_block_at(slot as u32) as u32);
+        let _ = buf_write_u32_le(scratch, off + 37, dirindex_get_block_at(slot as u32) as u32);
         written = written + 1;
         in_blk = in_blk + 1;
         if in_blk == per_blk {
@@ -199,7 +203,7 @@ fn dharafs_dirindex_snapshot_load(expect_generation: u32) -> i64 {
         let _ = dharafs_dirindex_reset();
         return 0;
       }
-      let _ = dharafs_dirindex_upsert(scratch, off + 5, path_len, buf_read_u32(scratch, (off + 37) as u32) as i64);
+      let _ = dharafs_dirindex_upsert(scratch, off + 5, path_len, buf_read_u32_le(scratch, off + 37) as i64);
       loaded = loaded + 1;
       e = e + 1;
     }
