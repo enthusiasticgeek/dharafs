@@ -275,7 +275,7 @@ documented:
   for it, so pre-existing plaintext (from before encryption was turned
   on, or written while it was off) is never misread as ciphertext.
 - Uses **dedicated** scratch buffers
-  (`kernel/fs/state/dharafs_crypto2_state.vani`), separate from TLS 1.3's own AEAD
+  (DhruvaOS's `kernel/fs/state/dharafs_crypto2_state.vani`; in this package `src/media_crypto.vani`), separate from TLS 1.3's own AEAD
   scratch, even though both call the same `chacha20_poly1305_encrypt`/
   `decrypt` primitive — this project's single-core, preemptible
   scheduler means a DharaFS block read/write (reachable from any task,
@@ -296,7 +296,7 @@ to reconstruct where the log's append cursor currently sits and the
 highest sequence number seen. This is recomputed from scratch every
 boot — nothing about recovery is persisted across reboots except the
 log's own contents, specifically so a crash mid-write (this project's
-own actual concern, tested by `test/power_yank.py`) can never leave
+own actual concern, tested by DhruvaOS's `test/power_yank.py`) can never leave
 stale in-RAM bookkeeping trusted over what the card actually holds. A
 transaction marker with an incomplete follow-up group (§5) rolls the
 cursor back to before it; `log_start` (compaction's own optimization
@@ -305,7 +305,7 @@ on boot.
 
 ## 10. Hashed directory index (round 67)
 
-`kernel/fs/state/dirindex_state.vani`: a 256-slot open-addressed (linear probing, no
+DhruvaOS's `kernel/fs/state/dirindex_state.vani` (this package: `src/core.vani`): a 256-slot open-addressed (linear probing, no
 deletion) RAM-only hash table mapping path → latest block number,
 FNV-1a hash. Built once by `dharafs_init`'s own boot-time scan and
 kept in sync afterward by `dharafs_append_raw`/`dharafs_delete_raw` on
@@ -336,7 +336,7 @@ query against later.
 
 - `dharafs_snapshot_create(name)` — pins `next_seq - 1` (the highest
   sequence number that genuinely existed at that moment) under `name`
-  (`kernel/fs/state/snapshot_state.vani`, 8 named slots).
+  (DhruvaOS's `kernel/fs/state/snapshot_state.vani`; this package keeps the same 8 named slots in `src/core.vani`).
 - `dharafs_snapshot_read(path, name, buf)` — finds the highest-
   sequence record for `path` with `seq <= ` the pinned sequence,
   scanning from block 1 (**not** `log_start`) — the one deliberate

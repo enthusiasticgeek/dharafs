@@ -36,8 +36,10 @@ fit.** The log region is scanned at boot when the checkpoint and index cannot
 be used, so it is kept small on purpose: boot time and real-time behaviour
 depend on it. For bulk data, keep DharaFS for the small critical data and put
 the large files in a separate store on the rest of the card (a raw extent
-area or a FAT32/exFAT partition), indexed from DharaFS if needed. DhruvaOS
-does exactly this: its bulk store
+area or a FAT32/exFAT partition), indexed from DharaFS if needed. **This
+package does not include such a store** -- choosing and implementing it is
+the device's job. DhruvaOS does it with its own format (not FAT32, ext4 or
+NTFS, and not DharaFS): its bulk store
 ([docs/BULK_STORE.md](https://github.com/enthusiasticgeek/dhruvaos/blob/main/docs/BULK_STORE.md)).
 It keeps files of any size up to 2 TiB in their own partition, written in
 write-once units with a CRC per block. Its catalog is a handful of DharaFS
@@ -161,7 +163,11 @@ while dharafs_recovery_active_get() == (1 as u32) {
 
 Until the scan completes, `dharafs_write_raw_checked`/`_delete_raw_checked`/
 `_rename_raw_checked`/`_chmod_checked`/`_chown_checked`/`dharafs_tx_begin_raw` all refuse with
-a new status, **`-3`** ("recovery in progress") — never silently skipped. A read of a path
+a new status, **`-3`** ("recovery in progress") — never silently skipped. The
+low-level `dharafs_append_raw` (used for logs) refuses too, with its ordinary
+failure status `1` (since 0.2.x, 2026-12-22: before, an append during the scan
+could land and then be lost when the scan's checkpoint was written) -- so
+check its result as `!= 0`, not `< 0`. A read of a path
 the scan hasn't reached yet also returns "not found" during this window — an honestly *wrong*
 answer for that specific path, not a slow-but-eventually-correct one, exactly like any other
 dirindex miss.

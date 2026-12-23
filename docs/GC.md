@@ -81,7 +81,7 @@ SD card took ~3700 block writes per pass.
   (task_a..task_d, #[no_heap]) never take the FS lock; only best-effort
   tasks (shell, GC, sshd, UI, the FS request queue, pageable memory) do.
 
-Tests: `test/qemu_dharafs_gc_test.py`, `test/qemu_dharafs_tombstone_test.py`.
+Tests (in the DhruvaOS repo, which runs this package on the board and in QEMU): `test/qemu_dharafs_gc_test.py`, `test/qemu_dharafs_tombstone_test.py`.
 
 ## Package API (this repo)
 

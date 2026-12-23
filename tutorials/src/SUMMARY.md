@@ -5,6 +5,7 @@
 
 # Beginner
 
+- [File systems from zero: how files survive a power cut](beginner/00_from_zero.md)
 - [How DharaFS works, in five minutes](beginner/01_concepts.md)
 - [Your first program](beginner/02_first_program.md)
 - [Reading, writing, renaming, deleting](beginner/03_file_api.md)

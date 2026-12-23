@@ -17,6 +17,17 @@ example of this pattern: data in a partition of its own, catalog in
 DharaFS, one atomic DharaFS write per committed file
 ([docs/BULK_STORE.md](https://github.com/enthusiasticgeek/dhruvaos/blob/main/docs/BULK_STORE.md)).
 
+### Does DharaFS come with a bulk store? Do I format it as FAT32, exFAT, NTFS or ext4?
+
+DharaFS itself has no bulk store: it is the crash-safe log for small,
+precious files, and where a device keeps large files is the device's
+decision. DhruvaOS's bulk store (`/bulk/`) is DhruvaOS's own format -- not
+DharaFS and not a PC file system; on a DhruvaOS board you do not format it
+yourself (the flashing script creates the partition, `bulk format` on the
+board formats it). For a device of your own, a raw extent area or a
+FAT32/exFAT partition both work; keep the index of large files in DharaFS
+so committing one is a single atomic DharaFS write.
+
 ### What happens if the power fails during a write?
 
 The write either completed (its checksum is valid) or it did not (the
