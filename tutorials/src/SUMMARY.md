@@ -2,6 +2,7 @@
 
 [Introduction](introduction.md)
 [What DharaFS is for](applications.md)
+[Why DharaFS, and when not to use it](why.md)
 
 # Beginner
 

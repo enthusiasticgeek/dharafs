@@ -28,6 +28,48 @@ board formats it). For a device of your own, a raw extent area or a
 FAT32/exFAT partition both work; keep the index of large files in DharaFS
 so committing one is a single atomic DharaFS write.
 
+### What does the name mean?
+
+धारा (*dhārā*, written ध + ा + र + ा) is Sanskrit for a stream or a steady
+flow, which is what a log-structured file system is: one stream of records
+that only moves forward. Its near-twin धरा (*dharā*) means the earth, "the
+one who holds". See [Why DharaFS](why.md#the-name).
+
+### Why another file system when FAT32, ext4, UBIFS, JFFS2 and LittleFS exist?
+
+FAT32 / exFAT can be damaged by a power cut; ext4 needs Linux and a large
+driver; UBIFS and JFFS2 work only on raw flash chips, not on SD cards;
+LittleFS is close and far more proven, but has no permissions, encryption
+or ECC built in. DharaFS combines crash safety, BCH ECC, permissions,
+authenticated encryption and boot recovery that never blocks, with
+compiler-checked bounds. Full table: [Why DharaFS](why.md).
+
+### Can I use ext4, FAT32 or UBIFS together with DharaFS?
+
+Next to it, yes: DharaFS owns a range of blocks, and other file systems can
+live in other partitions of the same card if your system has drivers for
+them (FAT32 / exFAT for bulk data a PC can read, ext4 on Linux). Not inside
+it or under it: DharaFS does its own crash safety on real blocks. UBIFS
+needs raw NAND, so it never shares an SD card. DhruvaOS itself reads only
+DharaFS and its bulk store. Details: [Why DharaFS](why.md#can-i-use-it-with-ext4-fat32-ubifs-).
+
+### Can I keep .mp4 (H.264 / H.265), .wav or .mp3 files in DharaFS?
+
+Not as files of that size: a minute of 1080p H.264 video is 50 to 100 MB,
+a 4-minute MP3 about 6 MB, and the whole of DharaFS is a few MB. The codec
+does not matter, only the size. Keep media in a separate partition or
+store and its index in DharaFS; on DhruvaOS that is the bulk store
+(`/bulk/`, any file up to 2 TiB). Short clips up to about 1.5 MB fit a
+DhruvaOS stream. DhruvaOS plays uncompressed WAV only (convert MP3 with
+`ffmpeg` first) and stores but does not show video. See
+[Video and audio files](why.md#video-and-audio-files-mp4-mkv-wav-mp3-).
+
+### When should I not use DharaFS?
+
+For large data, for a card a PC must read, when you need full POSIX
+semantics or many writers at once, when you need the most field-proven
+option, or when your code is not vāṇī. See [Why DharaFS](why.md#when-not-to-use-dharafs).
+
 ### What happens if the power fails during a write?
 
 The write either completed (its checksum is valid) or it did not (the

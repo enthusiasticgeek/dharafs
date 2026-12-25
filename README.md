@@ -8,6 +8,36 @@
 
 Kernel-agnostic, log-structured, append-only filesystem for the [vāṇी compiler](https://github.com/enthusiasticgeek/vani-compiler).
 
+## Bottom line
+
+**DharaFS keeps the small data a device must never lose (settings, keys,
+logs, crash records, small files) intact through any power cut, on a plain
+SD card, with bounded time per call and no OS required.** Every file is
+afterwards its old version or its new one, never half-written.
+
+- **Use it for:** configuration, WiFi credentials and device keys
+  (optionally encrypted), event / audit / crash logs, update state, small
+  data files (4 KB each here, 20 KB in DhruvaOS).
+- **Not for:** video, music, photos, datasets (megabytes and up), a card a
+  PC must read, a Linux root file system, raw NAND without a block layer.
+  Keep those in another partition or store next to DharaFS (see "Limits"
+  below and the [why / when-not page](tutorials/src/why.md)).
+- **Why not FAT32, ext4, UBIFS, JFFS2 or LittleFS?** FAT32 can be damaged by
+  a power cut; ext4 needs Linux; UBIFS and JFFS2 need raw flash, not SD
+  cards; LittleFS is the closest relative and more proven, but has no
+  permissions, encryption or ECC built in. DharaFS combines crash safety,
+  BCH ECC, per-file permissions, authenticated encryption and a recovery
+  that never blocks boot, with compiler-checked stack and time bounds.
+  The full comparison table, examples and the reasons **not** to choose
+  DharaFS are in [Why DharaFS, and when not to use it](tutorials/src/why.md).
+
+**The name:** धारा (*dhārā*, ध + ा + र + ा) is Sanskrit for a stream or
+steady flow: a log-structured file system is one stream of records that
+only flows forward. Its near-twin धरा (*dharā*) means the earth, "the one
+who holds", from the root धृ (*dhṛ*), to hold or bear. It was written for
+[DhruvaOS](https://github.com/enthusiasticgeek/dhruvaos) (ध्रुव, the pole
+star).
+
 Extracted from [Dhruva OS](https://github.com/enthusiasticgeek/dhruvaos), where this same logic
 has run under extensive regression testing (real-hardware-shaped SD card round trips, a
 70/70 simulated-power-loss torn-write sweep, ASAN/UBSAN-clean host-process runs) across many
