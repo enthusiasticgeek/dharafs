@@ -1,0 +1,8 @@
+DharaFS: recovery running in the background, not complete yet.
+  CAN: read any path the background scan has already reached (grows over time).
+  CANNOT until recovery completes: write/delete/rename ANYTHING (refused with a
+  clear error, never silently skipped); trust a "not found" read of a path that
+  may simply not have been reached by the scan yet.
+DharaFS: background recovery scan complete -- reads/writes/deletes/renames fully available.
+alice reads: 00000006 bytes; bob reads: fffffffe (0xFFFFFFFE = -2, permission denied)
+alice deletes the immutable file: fffffffc (refused)

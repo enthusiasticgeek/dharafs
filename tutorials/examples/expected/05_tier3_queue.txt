@@ -1,0 +1,15 @@
+DharaFS: recovery running in the background, not complete yet.
+  CAN: read any path the background scan has already reached (grows over time).
+  CANNOT until recovery completes: write/delete/rename ANYTHING (refused with a
+  clear error, never silently skipped); trust a "not found" read of a path that
+  may simply not have been reached by the scan yet.
+DharaFS: background recovery scan complete -- reads/writes/deletes/renames fully available.
+after one dispatch:
+  /alarm = overtemp at 21:04
+  /log/t1 not written yet (lower priority)
+after the queue drained:
+  /log/t1 = 21.5C
+  /log/t2 = 21.6C
+  /log/t3 = 21.4C
+  /log/t4 = 21.7C
+10 submits with nothing draining, refused: 0x00000002 (the queue holds 8)

@@ -1,0 +1,89 @@
+// Tutorial example 4: Tier 2 -- media encryption and verified I/O.
+// Run from the repository root:
+//   vanic run tutorials/examples/04_tier2_encrypted.vani --backend=c
+//
+// When: the medium can leave your hands (an SD card someone could pull and
+// read on a PC) or must not be changed unnoticed. Encryption: every block is
+// ChaCha20-Poly1305-sealed on its way to the card, so the card holds only
+// ciphertext and a changed block is refused, never decrypted into garbage.
+// Verified I/O: a SHA-256 digest beside a file, checked on every verified
+// read.
+use "../../src/lib_tier2.vani";                 // core + encryption + verified I/O
+use "../../test/host_stubs.vani";               // an in-memory 512-byte-block disk
+
+fn print_n(buf: mut ref i64, n: i64) -> i64 {
+  let i: i64 = 0;
+  while i < n { let _ = dharafs_log_putc(buf_read_byte(buf, i as u32) as i64); i = i + 1; }
+  return dharafs_log_puts("\n");
+}
+fn print_hex16(buf: mut ref i64) -> i64 {
+  let i: i64 = 0;
+  while i < 16 {
+    let v: u32 = buf_read_byte(buf, i as u32);
+    let hx: Str = "0123456789abcdef";
+    let _ = dharafs_log_putc(str_byte_at(hx, ((v >> (4 as u32)) & (15 as u32)) as i64) as i64);
+    let _ = dharafs_log_putc(str_byte_at(hx, (v & (15 as u32)) as i64) as i64);
+    i = i + 1;
+  }
+  return dharafs_log_puts("\n");
+}
+
+fn main() -> i64 {
+  assert dharafs_init() == 0;
+  let scratch: mut ref i64 = dharafs_alloc_bytes(512);
+  while dharafs_recovery_active_get() == (1 as u32) {
+    let _ = dharafs_recovery_scan_continue(scratch, dharafs_recovery_scan_budget_us());
+  }
+
+  // 1. The key. A real device takes the passphrase (or a 32-byte key) from
+  //    its key store -- a secure element, OTP fuses, a provisioning step --
+  //    never from the source code. More PBKDF2 iterations make guessing
+  //    slower; 20000 keeps this example quick.
+  assert dharafs_crypto_key_init("example-passphrase-from-your-key-store", "device-serial-0007", 20000) == 0;
+  let _ = dharafs_crypto_set_enabled(1 as u32);
+
+  // 2. Files read and write as always; the blocks on the card are sealed.
+  assert dharafs_append("/keys/wifi", "correct-horse-battery-staple") == 0;
+  let buf: mut ref i64 = dharafs_alloc_bytes(4096);
+  let n: i64 = dharafs_read("/keys/wifi", buf);
+  let _ = dharafs_log_puts("read back: ");
+  let _ = print_n(buf, n);
+
+  // 3. What is on the medium: a block written through the encrypting layer,
+  //    then read raw (below it).
+  let blk: i64 = 3002;   // a free block outside the log in this example's layout
+  let plain: mut ref i64 = dharafs_alloc_bytes(512);
+  let i: i64 = 0;
+  while i < 512 { let _ = buf_write_byte(plain, i as u32, 65 as u32); i = i + 1; }   // "AAAA..."
+  assert dharafs_block_write(blk, plain) == 0;
+  let raw: mut ref i64 = dharafs_alloc_bytes(512);
+  assert dharafs_block_read_raw(blk, raw) == 0;
+  let _ = dharafs_log_puts("written:      ");
+  let _ = print_hex16(plain);
+  let _ = dharafs_log_puts("on the card:  ");
+  let _ = print_hex16(raw);
+  let back: mut ref i64 = dharafs_alloc_bytes(512);
+  assert dharafs_block_read(blk, back) == 0;
+  let _ = dharafs_log_puts("read through: ");
+  let _ = print_hex16(back);
+
+  // 4. Someone changes one bit on the card: the block is refused.
+  let _ = buf_write_byte(raw, 100 as u32, buf_read_byte(raw, 100 as u32) ^ (1 as u32));
+  assert dharafs_backend_write_block(blk, raw) == 0;
+  let r: i64 = dharafs_block_read(blk, back);
+  let _ = dharafs_log_puts(if r != 0 { "one flipped bit on the card: block refused (tamper detected)\n" } else { "one flipped bit: NOT detected\n" });
+  assert r != 0;
+
+  // 5. Verified I/O: a digest beside the file. A change that bypasses it
+  //    (here a plain append; in the field, a bad write or an attacker) is
+  //    reported as -3 instead of being returned as data.
+  assert dharafs_write_verified("/config/limits", "max_temp=85") == 0;
+  let vn: i64 = dharafs_read_verified("/config/limits", buf);
+  let _ = dharafs_log_puts("verified read: ");
+  let _ = print_n(buf, vn);
+  assert dharafs_append("/config/limits", "max_temp=999") == 0;
+  let bad: i64 = dharafs_read_verified("/config/limits", buf);
+  let _ = dharafs_log_puts(if bad == (0 - 3) { "changed behind the digest: verified read returns -3\n" } else { "changed behind the digest: NOT detected\n" });
+  assert bad == (0 - 3);
+  return 0;
+}

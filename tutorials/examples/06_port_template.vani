@@ -1,0 +1,132 @@
+// Tutorial example 6: a port template -- every function DharaFS needs from
+// your device, in one file. Copy it, replace the RAM disk with your driver.
+// Run from the repository root (it runs as is, on a RAM disk):
+//   vanic run tutorials/examples/06_port_template.vani --backend=c
+//
+// DharaFS asks for exactly these (Tier 1; Tier 3 adds current_eff_prio /
+// current_task_get, see example 5):
+//   block I/O   dharafs_backend_read_block / _write_block / _read_block_once
+//   clock       dharafs_backend_now_us
+//   memory      dharafs_alloc_bytes            (a bump allocator is enough)
+//   logging     dharafs_log_puts / _putc / _put_hex32
+//   layout      dharafs_layout_base            (where each region lives)
+// plus, for Tier 1, the five media-encryption hooks -- here "off" via
+// runtime/dharafs_crypto_off.vani.
+use "../../src/lib.vani";
+use "../../runtime/dharafs_crypto_off.vani";
+
+// ---- 1. the medium -----------------------------------------------------------
+// This template keeps the "card" in RAM. On a device, these three call your
+// driver instead, e.g. for an SD card in SPI mode:
+//   read:  CMD17 (READ_SINGLE_BLOCK) with the block number (SDHC/SDXC) or
+//          block * 512 (SDSC), wait for the 0xFE token, read 512 bytes + CRC
+//   write: CMD24 (WRITE_BLOCK), the 0xFE token, 512 bytes, CRC, wait while
+//          busy; return non-zero if the card rejects it
+// Return 0 for success. Retries belong in read_block (a card's first read
+// after a power glitch may fail); read_block_once must NOT retry (the
+// recovery code reads its 8-way metadata pools with it and tolerates a
+// failing slot).
+const PORT_BLOCKS: i64 = 4480;                 // the medium: 4480 x 512 bytes = 2.2 MB here
+static PORT_DISK: [u8; 2293760];
+
+// one 512-byte block, word by word; the addresses computed once (the
+// library's timing budgets count every cycle of these seams)
+fn port_copy_block(dst: i64, src: i64) -> i64 {
+  for w from 0 to 128 {
+    let _ = mmio_write_u32(dst + (w as i64) * 4, mmio_read_u32(src + (w as i64) * 4));
+  }
+  return 0;
+}
+fn dharafs_backend_read_block(block_num: i64, buf: mut ref i64) -> i64 {
+  if (block_num < 0) || (block_num >= PORT_BLOCKS) { return 0 - 1; }
+  return port_copy_block(ref_addr(buf), PORT_DISK + block_num * 512);
+}
+fn dharafs_backend_write_block(block_num: i64, buf: mut ref i64) -> i64 {
+  if (block_num < 0) || (block_num >= PORT_BLOCKS) { return 0 - 1; }
+  return port_copy_block(PORT_DISK + block_num * 512, ref_addr(buf));
+}
+fn dharafs_backend_read_block_once(block_num: i64, buf: mut ref i64) -> i64 {
+  return dharafs_backend_read_block(block_num, buf);   // no retries here
+}
+
+// ---- 2. the layout -------------------------------------------------------------
+// Which blocks DharaFS may use. The log is blocks [1, LOG_END); each other
+// region needs the size listed in the README's layout table. Everything not
+// named here stays yours (a boot partition, firmware slots, a FAT area).
+// dharafs_init() refuses to mount (returns -100 - code) if regions overlap.
+fn dharafs_layout_base(rgn: i64) -> i64 {
+  if rgn == DHARAFS_REGION_LOG_END { return 2048; }        // log: blocks 1..2047 (~900 KB of data)
+  if rgn == DHARAFS_REGION_CRYPTO_META { return 4000; }    // 128 blocks (log end / 16)
+  if rgn == DHARAFS_REGION_ECC_TABLE { return 4224; }      // 128 blocks
+  if rgn == DHARAFS_REGION_WEAR_TABLE { return 4352; }     // 32 blocks (log end / 64)
+  if rgn == DHARAFS_REGION_CHECKPOINT { return 4384; }     // 8
+  if rgn == DHARAFS_REGION_WRITE_CURSOR { return 4392; }   // 8
+  if rgn == DHARAFS_REGION_BADBLOCK { return 4400; }       // 8
+  if rgn == DHARAFS_REGION_SUSPECT { return 4408; }        // 8
+  if rgn == DHARAFS_REGION_DIRINDEX { return 4416; }       // 25
+  return 0 - 1;
+}
+
+// ---- 3. clock, memory, logging -------------------------------------------------
+// The clock bounds the background recovery scan's time per call: use a
+// free-running microsecond timer. This template counts calls instead.
+static PORT_TICK: [u8; 8];
+fn dharafs_backend_now_us() -> u32 {
+  let t: u32 = mmio_read_u32(PORT_TICK) + (100 as u32);
+  let _ = mmio_write_u32(PORT_TICK, t);
+  return t;
+}
+// Allocations happen at mount and are never freed: a static arena (zero at
+// start) and a bump pointer are all that is needed. Size it to your
+// configuration (this example needs well under 1 MB).
+const PORT_ARENA_BYTES: i64 = 4194304;
+static PORT_ARENA: [u8; 4194304];
+static PORT_USED: [u8; 8];
+fn dharafs_alloc_bytes(n: i64) -> mut ref i64 {
+  let used: i64 = ((mmio_read_u32(PORT_USED) as i64) + 15) & (0 - 16);
+  if (n < 0) || ((used + n) > PORT_ARENA_BYTES) { return addr_ref(0); }
+  let _ = mmio_write_u32(PORT_USED, (used + n) as u32);
+  return addr_ref(PORT_ARENA + used);
+}
+// Logging: your UART, RTT or console. Here: the host's stdout.
+// The library's real-time budgets include these seams: keep every loop
+// bounded by a constant, as below.
+extern "C" fn putchar(c: i32) -> i32;
+fn dharafs_log_putc(c: i64) -> i64 { let _ = putchar((c & 0xFF) as i32); return 0; }
+fn dharafs_log_puts(s: Str) -> i64 {
+  let n: i64 = str_len_bytes(s);
+  for i from 0 to 4096 {
+    if (i as i64) < n { let _ = putchar(str_byte_at(s, i as i64) as i32); }
+  }
+  return 0;
+}
+fn dharafs_log_put_hex32(v: u32) -> i64 {
+  for k from 0 to 8 {
+    let nib: i64 = ((v >> ((28 - (k as i64) * 4) as u32)) & (0xF as u32)) as i64;
+    let _ = putchar((if nib < 10 { 48 + nib } else { 87 + nib }) as i32);
+  }
+  return 0;
+}
+
+// ---- 4. using it -----------------------------------------------------------------
+fn main() -> i64 {
+  let r: i64 = dharafs_init();
+  if r != 0 { let _ = dharafs_log_puts("mount refused: "); let _ = dharafs_log_put_hex32(r as u32); return 1; }
+  // drive the recovery scan; on a device with tasks, do this from a
+  // background task and let reads (and refused writes) carry on meanwhile
+  let scratch: mut ref i64 = dharafs_alloc_bytes(512);
+  while dharafs_recovery_active_get() == (1 as u32) {
+    let _ = dharafs_recovery_scan_continue(scratch, dharafs_recovery_scan_budget_us());
+  }
+  assert dharafs_append("/boot/count", "1") == 0;
+  let buf: mut ref i64 = dharafs_alloc_bytes(4096);
+  let n: i64 = dharafs_read("/boot/count", buf);
+  let _ = dharafs_log_puts("mounted on the template's RAM disk; /boot/count = ");
+  let k: i64 = 0;
+  while k < n { let _ = dharafs_log_putc(buf_read_byte(buf, k as u32) as i64); k = k + 1; }
+  let _ = dharafs_log_puts("\n");
+  // before power-off or reboot: a checkpoint, so the next mount skips the scan
+  let _ = dharafs_shutdown();
+  let _ = dharafs_log_puts("checkpoint written: the next mount skips the scan\n");
+  return 0;
+}

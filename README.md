@@ -43,6 +43,21 @@ has run under extensive regression testing (real-hardware-shaped SD card round t
 70/70 simulated-power-loss torn-write sweep, ASAN/UBSAN-clean host-process runs) across many
 rounds of development.
 
+## Which entry point: Tier 1, 2 or 3?
+
+| Choose | When | Adds | You provide | Example (runs on your PC) |
+|---|---|---|---|---|
+| **Tier 1** `src/lib.vani` | power-loss-safe files are all you need: the medium stays inside the device, one task writes at a time | -- | the always-needed seams (block I/O, clock, allocator, log, layout) and `runtime/dharafs_crypto_off.vani` | [01_hello](tutorials/examples/01_hello.vani), [06_port_template](tutorials/examples/06_port_template.vani) |
+| **Tier 2** `src/lib_tier2.vani` | the medium can be removed and read by others (an SD card), or files must not be changed unnoticed | ChaCha20-Poly1305 per block (a changed block is refused), SHA-256 verified I/O (a changed file reads as -3) | Tier 1's seams, and a key or passphrase from your key store | [04_tier2_encrypted](tutorials/examples/04_tier2_encrypted.vani) |
+| **Tier 3** `src/lib_tier3.vani` | several tasks of different priorities write: the most urgent write must not wait behind routine ones | Tier 2, plus an 8-slot priority queue (0 = most urgent, ties in submission order; full = refused, never blocking) | Tier 2's, and `current_eff_prio()` / `current_task_get()` from your scheduler | [05_tier3_queue](tutorials/examples/05_tier3_queue.vani) |
+
+The single-feature entry points (`lib_encrypted`, `lib_verified`,
+`lib_queued`) sit between these; the walkthrough is in
+[Entry points](tutorials/src/advanced/02_entry_points.md), and porting to your
+own medium starts from [06_port_template](tutorials/examples/06_port_template.vani)
+([Porting](tutorials/src/advanced/01_porting.md)). `sh test/run_examples.sh`
+runs every example on both backends against its expected output.
+
 ## Limits -- read this before choosing DharaFS
 
 DharaFS is built for the data an embedded device must never lose:
@@ -419,6 +434,7 @@ vanic run test/host_test_tier2.vani --backend=c       # media encryption + verif
 vanic run test/host_test_fsqueue.vani --backend=c     # the FS request queue
 vanic run test/host_test_tier3.vani --backend=c       # all three additions together
 vanic run test/host_test_gc.vani --backend=c          # compaction gate, accounting, tombstone retirement
+sh test/run_examples.sh                               # the tutorial examples, both backends, against expected output
 ```
 
 `test/host_test.vani` runs a real standalone round trip (init, append, read, overwrite,

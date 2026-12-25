@@ -1,0 +1,78 @@
+// Tutorial example 5: Tier 3 -- the priority-aware request queue.
+// Run from the repository root:
+//   vanic run tutorials/examples/05_tier3_queue.vani --backend=c
+//
+// When: several tasks of different priorities write to the filesystem. Without
+// the queue, whichever task grabs the lock first writes first; with it, the
+// most urgent request is served first (0 = highest priority, ties in
+// submission order), and a background task drains the queue at its own pace.
+//
+// The queue asks your scheduler who is calling: current_eff_prio() and
+// current_task_get(). This host program has no scheduler, so it plays two
+// tasks itself by changing what those two functions answer.
+use "../../src/lib_tier3.vani";                 // core + encryption + verified I/O + queue
+use "../../test/host_stubs.vani";               // an in-memory 512-byte-block disk
+
+static WHO: [u8; 8];   // +0 the "current task" this program pretends to be, +4 its priority
+fn current_task_get() -> u32 { return mmio_read_u32(WHO); }
+fn current_eff_prio() -> u32 { return mmio_read_u32(WHO + 4); }
+fn be_task(id: u32, prio: u32) -> i64 { let _ = mmio_write_u32(WHO, id); return mmio_write_u32(WHO + 4, prio); }
+
+fn show(path: Str, buf: mut ref i64) -> i64 {
+  let n: i64 = dharafs_read(path, buf);
+  let _ = dharafs_log_puts("  ");
+  let _ = dharafs_log_puts(path);
+  let _ = dharafs_log_puts(" = ");
+  let i: i64 = 0;
+  while i < n { let _ = dharafs_log_putc(buf_read_byte(buf, i as u32) as i64); i = i + 1; }
+  return dharafs_log_puts("\n");
+}
+
+fn main() -> i64 {
+  assert dharafs_init() == 0;
+  let scratch: mut ref i64 = dharafs_alloc_bytes(512);
+  while dharafs_recovery_active_get() == (1 as u32) {
+    let _ = dharafs_recovery_scan_continue(scratch, dharafs_recovery_scan_budget_us());
+  }
+
+  // A data logger (task 3, priority 6) queues three routine records ...
+  let _ = be_task(3 as u32, 6 as u32);
+  assert dharafs_queue_submit("/log/t1", "21.5C") >= 0;
+  assert dharafs_queue_submit("/log/t2", "21.6C") >= 0;
+  assert dharafs_queue_submit("/log/t3", "21.4C") >= 0;
+  // ... then a safety task (task 1, priority 1) records an alarm ...
+  let _ = be_task(1 as u32, 1 as u32);
+  assert dharafs_queue_submit("/alarm", "overtemp at 21:04") >= 0;
+  // ... and the logger queues one more.
+  let _ = be_task(3 as u32, 6 as u32);
+  assert dharafs_queue_submit("/log/t4", "21.7C") >= 0;
+
+  // The background writer serves one request per call, most urgent first.
+  // After the first call, the alarm is on the card; the routine records wait.
+  let buf: mut ref i64 = dharafs_alloc_bytes(4096);
+  assert dharafs_queue_dispatch_one() >= 0;
+  let _ = dharafs_log_puts("after one dispatch:\n");
+  let _ = show("/alarm", buf);
+  let _ = dharafs_log_puts(if dharafs_read("/log/t1", buf) < 0 { "  /log/t1 not written yet (lower priority)\n" } else { "  /log/t1 already written?\n" });
+
+  // Drain the rest: the logger's records follow in the order they came.
+  while dharafs_queue_dispatch_one() >= 0 { }
+  let _ = dharafs_log_puts("after the queue drained:\n");
+  let _ = show("/log/t1", buf);
+  let _ = show("/log/t2", buf);
+  let _ = show("/log/t3", buf);
+  let _ = show("/log/t4", buf);
+
+  // A full queue refuses (8 slots) instead of blocking the caller.
+  let k: i64 = 0;
+  let refused: i64 = 0;
+  while k < 10 {
+    if dharafs_queue_submit("/log/burst", "x") < 0 { refused = refused + 1; }
+    k = k + 1;
+  }
+  let _ = dharafs_log_puts("10 submits with nothing draining, refused: 0x");
+  let _ = dharafs_log_put_hex32(refused as u32);
+  let _ = dharafs_log_puts(" (the queue holds 8)\n");
+  while dharafs_queue_dispatch_one() >= 0 { }
+  return 0;
+}

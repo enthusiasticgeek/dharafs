@@ -420,11 +420,14 @@ fn pbkdf2_hmac_sha256(password: mut ref i64, password_len: i64, salt: mut ref i6
 
   let iter: i64 = 1;
   while iter < iterations {
-    // Safe to alias msg==out==u here: hmac_sha256 fully copies msg into
-    // its own persistent scratch before it ever writes a single byte
-    // of `out`, so U_i overwriting the U_{i-1} it was computed from is
-    // not a read-after-write hazard.
-    let _ = hmac_sha256(password, password_len, u, 32, u);
+    // U_{i-1} goes to the salt/counter scratch (free once U_1 is made) and
+    // U_i is computed from it into u. 2026-12-25: was hmac_sha256(.., u, 32,
+    // u) -- correct at run time (hmac_sha256 copies msg before writing out),
+    // but one buffer as both input and output is an aliasing error since
+    // vanic 2089344c.
+    let k: i64 = 0;
+    while k < 32 { let _ = buf_write_byte(sc, k as u32, buf_read_byte(u, k as u32)); k = k + 1; }
+    let _ = hmac_sha256(password, password_len, sc, 32, u);
     let j: i64 = 0;
     while j < 32 {
       let tb: u32 = buf_read_byte(t, j as u32);

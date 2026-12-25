@@ -142,17 +142,18 @@ fn main() -> i64 {
     let gid: u32 = dharafs_user_get_gid();
     let mode: u32 = dharafs_default_mode();
     let dummy: mut ref i64 = dharafs_alloc_bytes(1);
+    let dummy_data: mut ref i64 = dharafs_alloc_bytes(1);   // 2026-12-25: its own buffer (one buffer as path and data is an aliasing error)
 
-    let oversized_path: i64 = dharafs_queue_submit_write_raw(5 as u32, 1 as u32, dummy, 33, dummy, 1, uid, gid, mode);
+    let oversized_path: i64 = dharafs_queue_submit_write_raw(5 as u32, 1 as u32, dummy, 33, dummy_data, 1, uid, gid, mode);
     assert oversized_path == (0 - 1);
 
-    let oversized_data: i64 = dharafs_queue_submit_write_raw(5 as u32, 1 as u32, dummy, 1, dummy, 449, uid, gid, mode);
+    let oversized_data: i64 = dharafs_queue_submit_write_raw(5 as u32, 1 as u32, dummy, 1, dummy_data, 449, uid, gid, mode);
     assert oversized_data == (0 - 1);
 
-    let negative_data: i64 = dharafs_queue_submit_write_raw(5 as u32, 1 as u32, dummy, 1, dummy, 0 - 1, uid, gid, mode);
+    let negative_data: i64 = dharafs_queue_submit_write_raw(5 as u32, 1 as u32, dummy, 1, dummy_data, 0 - 1, uid, gid, mode);
     assert negative_data == (0 - 1);
 
-    let zero_path: i64 = dharafs_queue_submit_write_raw(5 as u32, 1 as u32, dummy, 0, dummy, 1, uid, gid, mode);
+    let zero_path: i64 = dharafs_queue_submit_write_raw(5 as u32, 1 as u32, dummy, 0, dummy_data, 1, uid, gid, mode);
     assert zero_path == (0 - 1);
 
     assert dharafs_queue_pending_count() == 0; // none of these consumed a slot

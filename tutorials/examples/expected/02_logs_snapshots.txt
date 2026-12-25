@@ -1,0 +1,12 @@
+DharaFS: recovery running in the background, not complete yet.
+  CAN: read any path the background scan has already reached (grows over time).
+  CANNOT until recovery completes: write/delete/rename ANYTHING (refused with a
+  clear error, never silently skipped); trust a "not found" read of a path that
+  may simply not have been reached by the scan yet.
+DharaFS: background recovery scan complete -- reads/writes/deletes/renames fully available.
+/logs/temp-0001.log:
+  21.5;21.7;22.0;
+/config/mode now:
+  experimental
+/config/mode in snapshot before-update:
+  safe
